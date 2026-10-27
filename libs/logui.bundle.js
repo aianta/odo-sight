@@ -4030,6 +4030,11 @@ var LogUI = (function () {
 	      return _DOMProperties.has(element);
 	    },
 	    set: function set(element, properties) {
+	      //A WeakMap key must be an object; anything else would throw and stop whoever called.
+	      if (element === null || _typeof_1(element) !== 'object' && typeof element !== 'function') {
+	        return;
+	      }
+
 	      _DOMProperties.set(element, properties);
 	    },
 	    get: function get(element) {
@@ -4067,8 +4072,10 @@ var LogUI = (function () {
 	    },
 	    removeRule: function removeRule(selectorString, propertiesString) {
 	      if (_styleElement) {
-	        for (var i in _styleElement.sheet.cssRules) {
-	          var styleElement = _styleElement.sheet.cssRules[i];
+	        var cssRules = _styleElement.sheet.cssRules;
+
+	        for (var i = 0; i < cssRules.length; i++) {
+	          var styleElement = cssRules[i];
 
 	          if (styleElement.cssText == "".concat(selectorString, " { ").concat(propertiesString, " }")) {
 	            _styleElement.sheet.removeRule(i);
@@ -4602,19 +4609,25 @@ var LogUI = (function () {
 
 	              case 1:
 	                if ((_context.t1 = _context.t0()).done) {
-	                  _context.next = 7;
+	                  _context.next = 8;
 	                  break;
 	                }
 
 	                eventName = _context.t1.value;
-	                _context.next = 5;
+
+	                if (!Object.prototype.hasOwnProperty.call(newDOMPropertiesObject['events'], eventName)) {
+	                  _context.next = 6;
+	                  break;
+	                }
+
+	                _context.next = 6;
 	                return eventName;
 
-	              case 5:
+	              case 6:
 	                _context.next = 1;
 	                break;
 
-	              case 7:
+	              case 8:
 	              case "end":
 	                return _context.stop();
 	            }
@@ -4623,7 +4636,7 @@ var LogUI = (function () {
 	      }),
 	      deleteEventsWithGroup: function deleteEventsWithGroup(groupName) {
 	        for (var event in newDOMPropertiesObject['events']) {
-	          if (newDOMPropertiesObject.getEventGroupName(event) == groupName) {
+	          if (Object.prototype.hasOwnProperty.call(newDOMPropertiesObject['events'], event) && newDOMPropertiesObject.getEventGroupName(event) == groupName) {
 	            newDOMPropertiesObject.deleteEvent(event);
 	          }
 	        }
@@ -5178,7 +5191,9 @@ var LogUI = (function () {
 
 	  _public.init = function () {
 	    for (var sourcer in Sourcers) {
-	      Sourcers[sourcer].init();
+	      if (Object.prototype.hasOwnProperty.call(Sourcers, sourcer)) {
+	        Sourcers[sourcer].init();
+	      }
 	    }
 
 	    return true;
@@ -5186,6 +5201,10 @@ var LogUI = (function () {
 
 	  _public.stop = function () {
 	    for (var sourcerName in Sourcers) {
+	      if (!Object.prototype.hasOwnProperty.call(Sourcers, sourcerName)) {
+	        continue;
+	      }
+
 	      var sourcer = Sourcers[sourcerName];
 
 	      if (sourcer.hasOwnProperty('stop')) {
@@ -5243,7 +5262,7 @@ var LogUI = (function () {
 
 	  var getSourcer = function getSourcer(requestedSourcerName) {
 	    for (var sourcerName in Sourcers) {
-	      if (sourcerName == requestedSourcerName) {
+	      if (Object.prototype.hasOwnProperty.call(Sourcers, sourcerName) && sourcerName == requestedSourcerName) {
 	        return Sourcers[sourcerName];
 	      }
 	    }
@@ -5908,7 +5927,7 @@ var LogUI = (function () {
 
 	  _public.init = function () {
 	    for (var eventHandler in ImportedEventHandlers) {
-	      if (ImportedEventHandlers[eventHandler].hasOwnProperty('init')) {
+	      if (Object.prototype.hasOwnProperty.call(ImportedEventHandlers, eventHandler) && ImportedEventHandlers[eventHandler].hasOwnProperty('init')) {
 	        ImportedEventHandlers[eventHandler].init();
 	      }
 	    }
@@ -5918,7 +5937,7 @@ var LogUI = (function () {
 
 	  _public.stop = function () {
 	    for (var eventHandler in ImportedEventHandlers) {
-	      if (ImportedEventHandlers[eventHandler].hasOwnProperty('stop')) {
+	      if (Object.prototype.hasOwnProperty.call(ImportedEventHandlers, eventHandler) && ImportedEventHandlers[eventHandler].hasOwnProperty('stop')) {
 	        ImportedEventHandlers[eventHandler].stop();
 	      }
 	    }
@@ -6169,11 +6188,20 @@ var LogUI = (function () {
 
 	            case 2:
 	              if ((_context.t1 = _context.t0()).done) {
-	                _context.next = 12;
+	                _context.next = 14;
 	                break;
 	              }
 
 	              groupName = _context.t1.value;
+
+	              if (Object.prototype.hasOwnProperty.call(trackingConfig, groupName)) {
+	                _context.next = 6;
+	                break;
+	              }
+
+	              return _context.abrupt("continue", 2);
+
+	            case 6:
 	              groupObject = {
 	                name: groupName,
 	                selector: trackingConfig[groupName].selector,
@@ -6183,22 +6211,22 @@ var LogUI = (function () {
 	              };
 
 	              if (groupObject.eventsList) {
-	                _context.next = 8;
+	                _context.next = 10;
 	                break;
 	              }
 
 	              Helpers.console("Skipping group '".concat(groupName, "'"), 'Initialisation', true);
 	              return _context.abrupt("continue", 2);
 
-	            case 8:
-	              _context.next = 10;
+	            case 10:
+	              _context.next = 12;
 	              return groupObject;
 
-	            case 10:
+	            case 12:
 	              _context.next = 2;
 	              break;
 
-	            case 12:
+	            case 14:
 	            case "end":
 	              return _context.stop();
 	          }
@@ -6302,6 +6330,11 @@ var LogUI = (function () {
 	  };
 
 	  _public.processElement = function (element, groupObject) {
+	    //Only elements carry listeners; anything else (e.g. undefined from a stray key) is skipped.
+	    if (!(element instanceof root.Element)) {
+	      return;
+	    }
+
 	    if (Config.DOMProperties.has(element)) {
 	      var DOMProperties = Config.DOMProperties.get(element);
 
@@ -6362,7 +6395,7 @@ var LogUI = (function () {
 	    return eventsList;
 	  }
 	  return _public;
-	})();
+	})(window);
 
 	/*
 	    LogUI Client Library
@@ -6950,12 +6983,18 @@ var LogUI = (function () {
 
 	  _public.init = function () {
 	    for (var browserEventName in BrowserEvents) {
-	      BrowserEvents[browserEventName].init();
+	      if (Object.prototype.hasOwnProperty.call(BrowserEvents, browserEventName)) {
+	        BrowserEvents[browserEventName].init();
+	      }
 	    }
 	  };
 
 	  _public.stop = function () {
 	    for (var browserEventName in BrowserEvents) {
+	      if (!Object.prototype.hasOwnProperty.call(BrowserEvents, browserEventName)) {
+	        continue;
+	      }
+
 	      var browserEvent = BrowserEvents[browserEventName];
 
 	      if (browserEvent.hasOwnProperty('stop')) {
@@ -7086,6 +7125,13 @@ var LogUI = (function () {
 	  /* For diagnostics: what runElementInitialisation got that wasn't an element, see recordAnomaly. */
 
 	  var _anomalies = [];
+	  /* For diagnostics: the error that stopped runElementInitialisation, if one did. */
+
+	  var _initialisationError = null;
+
+	  _public.initialisationError = function () {
+	    return _initialisationError;
+	  };
 
 	  _public.anomalies = function () {
 	    return _anomalies.slice();
@@ -7129,7 +7175,17 @@ var LogUI = (function () {
 	  };
 
 	  _public.init = function () {
-	    runElementInitialisation();
+	    //An element that can't be initialised costs that element, not the page: binding and the mutation observer
+	    //still start. The error is kept for diagnostics.
+	    _initialisationError = null;
+
+	    try {
+	      runElementInitialisation();
+	    } catch (err) {
+	      _initialisationError = String(err && err.stack ? err.stack : err);
+	      console.error('LogUI could not initialise every element; binding the rest.', err);
+	    }
+
 	    BrowserEventsController.init();
 	    Binder.init();
 	    MutationObserverController.init();
@@ -7141,6 +7197,12 @@ var LogUI = (function () {
 	    BrowserEventsController.stop();
 	    Binder.stop();
 	  };
+	  /**
+	   * Process every element each tracking group selects. The elements are visited by index: a for...in loop would also
+	   * visit what a page adds to Array.prototype as enumerable properties (Prototype.js adds 'each', 'collect', ... on
+	   * Magento's admin pages), and process undefined for each of them.
+	   */
+
 
 	  var runElementInitialisation = function runElementInitialisation() {
 	    var _iterator = _createForOfIteratorHelper$a(DOMHandlerHelpers.generators.trackingConfig()),
@@ -7149,18 +7211,17 @@ var LogUI = (function () {
 	    try {
 	      for (_iterator.s(); !(_step = _iterator.n()).done;) {
 	        var groupObject = _step.value;
-	        var keys = Object.keys(groupObject.selectedElements);
+	        var elements = groupObject.selectedElements;
 
-	        for (var i in keys) {
-	          var element = groupObject.selectedElements[i];
+	        for (var i = 0; i < elements.length; i++) {
+	          var element = elements[i];
 
 	          if (!(element instanceof root.Element)) {
-	            recordAnomaly(groupObject, i, element, keys);
+	            recordAnomaly(groupObject, i, element, Object.keys(elements));
+	            continue;
 	          }
 
-	          DOMHandlerHelpers.processElement(element, groupObject); // console.log(element);
-	          // console.log(Config.DOMProperties.get(element));
-	          // console.log('=====');
+	          DOMHandlerHelpers.processElement(element, groupObject);
 	        }
 	      }
 	    } catch (err) {
@@ -7364,7 +7425,7 @@ var LogUI = (function () {
 
 	  _public.buildVersion = '0.5.4a';
 	  _public.buildEnvironment = 'production';
-	  _public.buildDate = 'Tue Oct 27 2026 14:29:07 GMT-0600 (Mountain Daylight Time)';
+	  _public.buildDate = 'Tue Oct 27 2026 14:40:15 GMT-0600 (Mountain Daylight Time)';
 	  _public.Config = Config;
 	  /* For diagnostics: when this bundle ran, and how its last init went. */
 
@@ -7649,6 +7710,7 @@ var LogUI = (function () {
 	      initError: _initError,
 	      initErrorStack: _initErrorStack,
 	      elementAnomalies: DOMHandler.anomalies ? DOMHandler.anomalies() : null,
+	      elementInitialisationError: DOMHandler.initialisationError ? DOMHandler.initialisationError() : null,
 	      boundElements: Binder.boundCount ? Binder.boundCount() : null,
 	      observing: MutationObserverController.isObserving ? MutationObserverController.isObserving() : null,
 	      dispatched: orNull(stats.dispatched),
