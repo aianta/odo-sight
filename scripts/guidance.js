@@ -1,5 +1,9 @@
 console.log('hello from guidance script')
 
+//Diagnostics, read by handlerMagic.js when OdoBot asks: that guidance.js ran.
+window.__odox = window.__odox || {marks: {}, errors: []}
+window.__odox.marks.guidance = Date.now()
+
 const highlightedElements = new Map();
 
 /**

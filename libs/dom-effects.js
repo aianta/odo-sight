@@ -2,6 +2,11 @@
 
     console.log("dom-effects ran!")
 
+    //Diagnostics, read by handlerMagic.js when OdoBot asks: whether this ran and observes, and what it emitted.
+    const odox = window.__odox = window.__odox || {marks: {}, errors: []}
+    odox.marks.domEffects = Date.now()
+    const stats = odox.domEffects = {observing: false, callbacks: 0, emitted: 0, skippedInactive: 0, lastEmitAt: null}
+
     const rootFields = [
         "outerHTML",
         "outerText"
@@ -208,7 +213,9 @@
         }
 
         //Ensure LogUI is defined and active.
+        stats.callbacks++
         if(!(window.LogUI && window.LogUI.isActive())){
+            stats.skippedInactive++
             return
         }
 
@@ -247,6 +254,8 @@
             eventDetails.nodes = JSON.stringify(eventDetails.nodes)
 
             window.LogUI.logCustomMessage(eventDetails)
+            stats.emitted++
+            stats.lastEmitAt = Date.now()
         }
     }
 
@@ -261,6 +270,7 @@
      * https://developer.mozilla.org/en-US/docs/Web/API/Document/documentElement
      */
     observer.observe(document.documentElement, observerOptions)
+    stats.observing = true
 
 
 })(window)

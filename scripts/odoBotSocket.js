@@ -33,6 +33,12 @@ var OdoBotSocket = (function(){
     var _maxOutboxSize = 1000 //When the outbox is full, the oldest message is dropped.
     var _dropped = new Map() //How many messages were dropped from the full outbox since it was last emptied, by 'channel/type'.
 
+    //For diagnostics.
+    var _opens = 0 //How many times the socket opened; more than one means OdoX reconnected.
+    var _openedAt = null
+    var _closedAt = null
+    var _droppedTotal = 0
+
     function isOpen(){
         return _socket !== null && _socket.readyState === WebSocket.OPEN
     }
@@ -67,6 +73,7 @@ var OdoBotSocket = (function(){
                 const dropped = _outbox.shift()
                 const key = `${dropped.channel}/${dropped.type}`
                 _dropped.set(key, (_dropped.get(key) ?? 0) + 1)
+                _droppedTotal++
             }
         }
         return message
@@ -94,6 +101,26 @@ var OdoBotSocket = (function(){
     }
 
     _public.isOpen = isOpen
+
+    /**
+     * @returns the socket's state for OdoX's diagnostics: open, connecting, closed or off (guidance mode off), how many
+     * times it opened, the messages waiting for it and those dropped from the full outbox.
+     */
+    _public.diagnostics = function(){
+        const state = !_enabled? 'off'
+            : isOpen()? 'open'
+            : isOpenOrConnecting() || _connecting? 'connecting'
+            : 'closed'
+        return {
+            state: state,
+            opens: _opens,
+            reconnects: Math.max(0, _opens - 1),
+            openedAt: _openedAt,
+            closedAt: _closedAt,
+            outbox: _outbox.length,
+            dropped: {count: _droppedTotal, pending: Object.fromEntries(_dropped)}
+        }
+    }
 
     /**
      * Open the socket and keep it open until stop(). Does nothing if it is already open or opening.
@@ -171,6 +198,8 @@ var OdoBotSocket = (function(){
 
     function onOpen(){
         console.log("[odoBotSocket.js] Connected to OdoBot")
+        _opens++
+        _openedAt = Date.now()
 
         _openCallbacks.forEach(callback=>{
             try{
@@ -196,6 +225,7 @@ var OdoBotSocket = (function(){
 
     function onClose(event){
         console.log(`[odoBotSocket.js] Connection to OdoBot closed (${event.code})`)
+        _closedAt = Date.now()
         _socket = null
         scheduleReconnection()
     }

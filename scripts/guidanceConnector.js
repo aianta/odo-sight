@@ -30,6 +30,21 @@ var GuidanceConnector = (function() {
     var _transmit = false;
     var _seq = 0; //The number of the next event sent to OdoBot. OdoBot detects lost events by gaps in these numbers.
 
+    /**
+     * For diagnostics: what reached the background from content scripts, and what became of it here. An event whose
+     * session isn't the background's is dropped without a word, and one that arrives while not transmitting is cached;
+     * both are counted.
+     */
+    var _stats = {
+        fromContent: {count: 0, lastAt: null, byType: {}},
+        transmitted: 0,
+        cached: 0,
+        wrongSession: 0,
+        lastWrongSessionId: null,
+        eventsSent: 0,
+        lastSentAt: null
+    }
+
 
     _public.dispatcherType = 'guidance';
 
@@ -91,6 +106,8 @@ var GuidanceConnector = (function() {
     var eventChannel = {
         sendEvent: async function(event){
             const pathsRequestId = await stateManager.activePathsRequestId()
+            _stats.eventsSent++
+            _stats.lastSentAt = Date.now()
             //Numbered as it is sent, so the numbers follow the order OdoBot receives events in.
             OdoBotSocket.send('event', 'EVENT', {
                 seq: _seq++,
@@ -160,6 +177,14 @@ var GuidanceConnector = (function() {
 
                     OdoBotSocket.reply(data, 'TRANSMISSION_STARTED', {pathsRequestId: startedPathsRequestId})
                     break
+                case "GET_DIAGNOSTICS":
+                    _public.diagnostics()
+                        .then(report=>OdoBotSocket.reply(data, 'DIAGNOSTICS', report))
+                        .catch(err=>{
+                            console.error("[guidanceConnector.js] Failed to gather diagnostics", err)
+                            OdoBotSocket.reply(data, 'DIAGNOSTICS', {error: String(err?.message ?? err)})
+                        })
+                    break
                 case "STOP_TRANSMISSION":
                     _transmit = false
                     await stateManager.shouldTransmit(false)
@@ -210,6 +235,7 @@ var GuidanceConnector = (function() {
         if(objectToSend.sessionID === _sessionID){
 
             if(_transmit){
+                _stats.transmitted++
                 
                 //Capture a screenshot for interaction events and TinyMCE edits.
                 if(_hasScreenshot(objectToSend)){
@@ -225,6 +251,7 @@ var GuidanceConnector = (function() {
 
                 
             }else{
+                _stats.cached++
                 _cache.push(objectToSend);
                 console.log("cache size: ", _cache.length)
 
@@ -238,6 +265,10 @@ var GuidanceConnector = (function() {
       
 
 
+        //An event of another session, e.g. a page whose LogUI started before this session: dropped, but counted.
+        _stats.wrongSession++
+        _stats.lastWrongSessionId = objectToSend.sessionID ?? null
+
         //throw Error('You cannot send a message when LogUI is not active.');
     };
 
@@ -249,6 +280,78 @@ var GuidanceConnector = (function() {
         };
     };
     
+
+    /**
+     * Count an event a content script relayed to the background, see background.js.
+     */
+    _public.noteFromContent = function(payload){
+        const stats = _stats.fromContent
+        stats.count++
+        stats.lastAt = Date.now()
+        const type = `${payload?.eventType}/${payload?.eventDetails?.name ?? payload?.eventDetails?.type ?? ''}`
+        stats.byType[type] = (stats.byType[type] ?? 0) + 1
+    }
+
+    /**
+     * The app's tab: the active tab of the current window, unless that is one of OdoX's own pages (its controls), in
+     * which case the last web page tab.
+     */
+    var _appTab = async function(){
+        const currentWindow = await browser.windows.getCurrent({populate: true})
+        const tabs = currentWindow.tabs ?? []
+        const isWebPage = tab=>/^https?:/.test(tab?.url ?? '')
+        const active = tabs.find(tab=>tab.active)
+        return isWebPage(active)? active : tabs.filter(isWebPage).pop()
+    }
+
+    /**
+     * OdoX's diagnostics, for OdoBot's Trajectory Debugger: the background's state, and the content script's and page's,
+     * which the app tab's content script reports. A content script that doesn't answer is reported as unreachable.
+     */
+    _public.diagnostics = async function(){
+        const socket = OdoBotSocket.diagnostics? OdoBotSocket.diagnostics() : {state: OdoBotSocket.isOpen()? 'open' : 'closed'}
+        const background = {
+            socket: socket,
+            transmitting: _transmit,
+            active: _isActive,
+            sessionId: _sessionID,
+            pathsRequestId: await stateManager.activePathsRequestId().catch(()=>null),
+            eventsSent: _stats.eventsSent,
+            lastSeq: _seq - 1,
+            lastSentAt: _stats.lastSentAt,
+            outbox: socket.outbox ?? null,
+            dropped: socket.dropped ?? null,
+            fromContent: _stats.fromContent,
+            transmitted: _stats.transmitted,
+            cached: _stats.cached,
+            wrongSession: _stats.wrongSession,
+            lastWrongSessionId: _stats.lastWrongSessionId
+        }
+
+        let content
+        try{
+            const tab = await _appTab()
+            if(tab === undefined){
+                content = {reachable: false, error: 'No web page is open'}
+            }else{
+                const timeout = new Promise(resolve=>setTimeout(()=>resolve({reachable: false, error: 'The content script did not answer within 2500 ms'}), 2500))
+                content = await Promise.race([
+                    browser.tabs.sendMessage(tab.id, {type: 'GET_DIAGNOSTICS'}, {frameId: 0})
+                        .then(reply=>reply ?? {reachable: false, error: 'The content script gave no answer'}),
+                    timeout
+                ])
+                content.tabUrl = tab.url
+            }
+        }catch(err){
+            content = {reachable: false, error: String(err?.message ?? err)}
+        }
+
+        return {
+            version: browser.runtime?.getManifest ? browser.runtime.getManifest().version : null,
+            background: background,
+            content: content
+        }
+    }
 
     _public.packageCustomEvent = function(eventDetails){
         let packageObject = _public.getBasicPackageObject()

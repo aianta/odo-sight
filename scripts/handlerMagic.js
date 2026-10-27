@@ -65,6 +65,66 @@ Node.prototype.addEventListener = function(a,b,c){
 
 confirm = function(){
   return true;
-}
+};
+
+/**
+ * Diagnostics: what the page side of OdoX reports when OdoBot asks (GET_DIAGNOSTICS, through main.js). The scripts OdoX
+ * injects mark on window.__odox when they run; errors thrown in the page are kept, since an error in LogUI or a page
+ * script that breaks it shows up nowhere else; and LogUI reports its own state (LogUI.diagnostics()). Read-only: none
+ * of this changes what OdoX records.
+ */
+(function(){
+  const odox = window.__odox = window.__odox || {marks: {}, errors: []}
+  odox.marks.handlerMagic = Date.now()
+
+  const keep = function(error){
+    odox.errors.push(error)
+    if(odox.errors.length > 20){
+      odox.errors.shift()
+    }
+  }
+  window.addEventListener('error', (event)=>{
+    const target = event.target
+    if(target && target !== window && (target.src || target.href)){
+      keep({message: `Failed to load ${target.localName} ${target.src || target.href}`, source: target.src || target.href, line: null, col: null, at: Date.now()})
+      return
+    }
+    keep({message: String(event.message), source: event.filename, line: event.lineno, col: event.colno, at: Date.now()})
+  }, true)
+  window.addEventListener('unhandledrejection', (event)=>{
+    const reason = event.reason
+    keep({message: 'Unhandled rejection: ' + String(reason && reason.message ? reason.message : reason), source: reason && reason.stack ? String(reason.stack).split('\n')[1] : '', line: null, col: null, at: Date.now()})
+  })
+
+  window.addEventListener('message', (event)=>{
+    if(event.source !== window || !event.data || event.data.origin !== 'main.js' || event.data.type !== 'ODOX_DIAGNOSTICS_REQUEST'){
+      return
+    }
+    const logui = {present: typeof window.LogUI !== 'undefined'}
+    try{
+      if(logui.present){
+        Object.assign(logui, window.LogUI.diagnostics ? window.LogUI.diagnostics() : {active: window.LogUI.isActive()})
+        if(odox.marks.logui === undefined){
+          odox.marks.logui = window.LogUI.loadedAt || Date.now()
+        }
+      }
+    }catch(err){
+      logui.lastError = String(err && err.message ? err.message : err)
+    }
+    window.postMessage({
+      origin: 'handlerMagic.js',
+      type: 'ODOX_DIAGNOSTICS',
+      id: event.data.id,
+      report: {
+        reachable: true,
+        url: window.location.href,
+        marks: Object.assign({}, odox.marks),
+        logui: logui,
+        domEffects: odox.domEffects ? Object.assign({}, odox.domEffects) : null,
+        errors: odox.errors.slice()
+      }
+    }, '*')
+  })
+})()
 
 console.log("handlerMagic.js ran")

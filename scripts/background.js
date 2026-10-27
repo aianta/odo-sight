@@ -57,6 +57,7 @@ browser.runtime.onMessage.addListener(handleMessage)
 
 function handleMessage(message){
     if('payload' in message){
+        GuidanceConnector.noteFromContent(message.payload)
         //console.log(`Got LogUI event ${JSON.stringify(message.payload, null, 4)}`)
 
         stateManager.boundDispatcher().then(

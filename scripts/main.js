@@ -63,6 +63,31 @@ logUIScript.onload = function(){
 (document.head || document.documentElement).prepend(domeffectsScript);
 (document.head || document.documentElement).prepend(guidanceScript);
 
+/**
+ * Diagnostics, see GET_DIAGNOSTICS below: whether each page script was injected and loaded, what the page sent here
+ * and what went on to the background. Read-only: none of this changes what OdoX records.
+ */
+var odoxDiagnostics = {
+    scripts: {},
+    fromPage: {count: 0, lastAt: null, byType: {}},
+    toBackground: {count: 0, failed: 0, lastAt: null, lastError: null},
+    logUIStartRequestedAt: null
+}
+;[['handlerMagic', handlerMagicScript], ['logui', logUIScript], ['domEffects', domeffectsScript], ['guidance', guidanceScript]]
+    .forEach(([name, script])=>{
+        const status = odoxDiagnostics.scripts[name] = {injected: script.isConnected, loaded: false, error: null}
+        script.addEventListener('load', ()=>{status.loaded = true})
+        script.addEventListener('error', ()=>{status.error = `could not load ${script.src}`})
+    })
+
+function noteFromPage(payload){
+    const stats = odoxDiagnostics.fromPage
+    stats.count++
+    stats.lastAt = Date.now()
+    const type = `${payload?.eventType}/${payload?.eventDetails?.name ?? payload?.eventDetails?.type ?? ''}`
+    stats.byType[type] = (stats.byType[type] ?? 0) + 1
+}
+
 
 
 function checkState(){
@@ -157,7 +182,16 @@ window.addEventListener("message", (event)=>{
                         
                     break;
                 case "LOGUI_EVENT":
+                    noteFromPage(event.data.payload)
                     browser.runtime.sendMessage(event.data)
+                        .then(()=>{
+                            odoxDiagnostics.toBackground.count++
+                            odoxDiagnostics.toBackground.lastAt = Date.now()
+                        })
+                        .catch(err=>{
+                            odoxDiagnostics.toBackground.failed++
+                            odoxDiagnostics.toBackground.lastError = String(err?.message ?? err)
+                        })
                     break;
             }
 
@@ -250,10 +284,56 @@ function captureObservationDOMSnapshot(){
     })
 }
 
-//The background asks for the page's DOM snapshot while it captures the tab for an Observation, see guidanceConnector.js.
+/**
+ * Ask the page scripts how they are doing: handlerMagic.js answers for them, see its diagnostics.
+ * @returns the page's report, or {reachable: false, error} if it doesn't answer in time.
+ */
+function askPageForDiagnostics(timeoutMs){
+    return new Promise(resolve=>{
+        const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+        const listener = (event)=>{
+            if(event.source === window && event.data?.origin === 'handlerMagic.js' && event.data.type === 'ODOX_DIAGNOSTICS' && event.data.id === id){
+                clearTimeout(timer)
+                window.removeEventListener('message', listener)
+                resolve(event.data.report)
+            }
+        }
+        const timer = setTimeout(()=>{
+            window.removeEventListener('message', listener)
+            resolve({reachable: false, error: `The page scripts did not answer within ${timeoutMs} ms`})
+        }, timeoutMs)
+        window.addEventListener('message', listener)
+        window.postMessage({origin: 'main.js', type: 'ODOX_DIAGNOSTICS_REQUEST', id: id})
+    })
+}
+
+/**
+ * The content script's part of OdoX's diagnostics, with the page's.
+ */
+async function contentDiagnostics(){
+    const state = await Promise.all([stateManager.shouldRecord(), stateManager.shouldTrace(), stateManager.sessionReady()])
+        .then(([shouldRecord, shouldTrace, sessionReady])=>({shouldRecord, shouldTrace, sessionReady}))
+        .catch(err=>({error: String(err?.message ?? err)}))
+    state.logUIStartRequestedAt = odoxDiagnostics.logUIStartRequestedAt
+    return {
+        reachable: true,
+        url: window.location.href,
+        scripts: odoxDiagnostics.scripts,
+        fromPage: odoxDiagnostics.fromPage,
+        toBackground: odoxDiagnostics.toBackground,
+        state: state,
+        page: await askPageForDiagnostics(1500)
+    }
+}
+
+//The background asks for the page's DOM snapshot while it captures the tab for an Observation, see guidanceConnector.js,
+//and for the page's diagnostics when OdoBot asks for them.
 browser.runtime.onMessage.addListener((message)=>{
     if(message?.type === 'GET_DOM_SNAPSHOT'){
         return Promise.resolve({domSnapshot: captureObservationDOMSnapshot()})
+    }
+    if(message?.type === 'GET_DIAGNOSTICS'){
+        return contentDiagnostics()
     }
     return undefined
 })
@@ -279,6 +359,7 @@ function sendSessionInfo(data){
  */
 function startLogUI3(){
     console.log("Starting LogUI for observing actions in bot mode")
+    odoxDiagnostics.logUIStartRequestedAt = Date.now()
     stateManager.logUIConfig().then(config=>{
         config.odoSettings.captureSetContent = true
         window.postMessage({

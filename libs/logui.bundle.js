@@ -4381,6 +4381,14 @@ var LogUI = (function () {
 	  var _isActive = false;
 	  var _isInIframe = false;
 
+	  var _stats = {
+	    dispatched: 0,
+	    lastDispatchAt: null,
+	    errors: 0,
+	    lastError: null,
+	    sessionInfoAt: null
+	  }; //For diagnostics.
+
 	  _public.dispatcherType = 'odo-sight';
 
 	  _public.iframeInit = function () {
@@ -4416,6 +4424,7 @@ var LogUI = (function () {
 	          break;
 
 	        case "SESSION_INFO":
+	          _stats.sessionInfoAt = Date.now();
 	          console.log("got session info! ".concat(JSON.stringify(event.data.sessionData, null, 4)));
 	          handleSessionConfig(event.data.sessionData);
 	          break;
@@ -4442,16 +4451,34 @@ var LogUI = (function () {
 	  _public.isActive = function () {
 	    return _isActive;
 	  };
+	  /**
+	   * @returns what the dispatcher sent to OdoX's content script, for diagnostics.
+	   */
+
+
+	  _public.stats = function () {
+	    return Object.assign({}, _stats);
+	  };
 
 	  _public.sendObject = function (objectToSend) {
 	    if (_isActive) {
 	      Helpers.console(objectToSend, 'Dispatcher', false);
-	      var data = JSON.parse(JSON.stringify(objectToSend));
-	      window.postMessage({
-	        origin: 'logui.bundle.js',
-	        type: 'LOGUI_EVENT',
-	        payload: data
-	      });
+
+	      try {
+	        var data = JSON.parse(JSON.stringify(objectToSend));
+	        window.postMessage({
+	          origin: 'logui.bundle.js',
+	          type: 'LOGUI_EVENT',
+	          payload: data
+	        });
+	        _stats.dispatched++;
+	        _stats.lastDispatchAt = Date.now();
+	      } catch (err) {
+	        _stats.errors++;
+	        _stats.lastError = String(err && err.message ? err.message : err);
+	        throw err;
+	      }
+
 	      return;
 	    } else if (_isInIframe) {
 	      //Resolve element xpath
@@ -6452,6 +6479,7 @@ var LogUI = (function () {
 	function _arrayLikeToArray$9(arr, len) { if (len == null || len > arr.length) len = arr.length; for (var i = 0, arr2 = new Array(len); i < len; i++) { arr2[i] = arr[i]; } return arr2; }
 	var Binder = (function (root) {
 	  var _public = {};
+	  var _bound = 0; //How many elements have LogUI listeners, for diagnostics.
 
 	  _public.init = function () {
 	    var _iterator = _createForOfIteratorHelper$8(DOMHandlerHelpers.generators.uniqueElements()),
@@ -6485,10 +6513,21 @@ var LogUI = (function () {
 	    } finally {
 	      _iterator2.f();
 	    }
+
+	    _bound = 0;
+	  };
+	  /**
+	   * @returns how many elements LogUI bound listeners to since it started, for diagnostics.
+	   */
+
+
+	  _public.boundCount = function () {
+	    return _bound;
 	  };
 
 	  _public.bind = function (element) {
 	    var elementDOMProperties = Config.DOMProperties.get(element);
+	    var events = 0;
 
 	    var _iterator3 = _createForOfIteratorHelper$8(elementDOMProperties.getEventList()),
 	        _step3;
@@ -6497,11 +6536,16 @@ var LogUI = (function () {
 	      for (_iterator3.s(); !(_step3 = _iterator3.n()).done;) {
 	        var eventName = _step3.value;
 	        element.addEventListener(eventName, EventCallbackHandler.logUIEventCallback, true);
+	        events++;
 	      }
 	    } catch (err) {
 	      _iterator3.e(err);
 	    } finally {
 	      _iterator3.f();
+	    }
+
+	    if (events > 0) {
+	      _bound++;
 	    }
 	  };
 
@@ -6949,6 +6993,14 @@ var LogUI = (function () {
 
 	    _mutationObserver = null;
 	  };
+	  /**
+	   * @returns whether LogUI watches the page for new elements to bind, for diagnostics.
+	   */
+
+
+	  _public.isObserving = function () {
+	    return _mutationObserver !== null;
+	  };
 
 	  var observerCallback = function observerCallback(mutationsList) {
 	    var _iterator = _createForOfIteratorHelper$9(mutationsList),
@@ -7031,6 +7083,50 @@ var LogUI = (function () {
 	function _arrayLikeToArray$b(arr, len) { if (len == null || len > arr.length) len = arr.length; for (var i = 0, arr2 = new Array(len); i < len; i++) { arr2[i] = arr[i]; } return arr2; }
 	var DOMHandler = (function (root) {
 	  var _public = {};
+	  /* For diagnostics: what runElementInitialisation got that wasn't an element, see recordAnomaly. */
+
+	  var _anomalies = [];
+
+	  _public.anomalies = function () {
+	    return _anomalies.slice();
+	  };
+	  /**
+	   * Describe a non-element runElementInitialisation is about to process: the key the for...in loop produced, where
+	   * that key is defined (the keys array itself, Array.prototype or Object.prototype), whether it is enumerable there,
+	   * and the start of the source of what it holds, which names the library that added it.
+	   */
+
+
+	  var recordAnomaly = function recordAnomaly(groupObject, key, element, keys) {
+	    if (_anomalies.length >= 20) {
+	      return;
+	    }
+
+	    var owner = Object.prototype.hasOwnProperty.call(keys, key) ? 'keys array' : Object.prototype.hasOwnProperty.call(Array.prototype, key) ? 'Array.prototype' : Object.prototype.hasOwnProperty.call(Object.prototype, key) ? 'Object.prototype' : 'elsewhere on the prototype chain';
+	    var holder = owner === 'Array.prototype' ? Array.prototype : owner === 'Object.prototype' ? Object.prototype : keys;
+	    var descriptor = Object.getOwnPropertyDescriptor(holder, key);
+	    var value = holder[key];
+	    var arrayForIn = [];
+
+	    for (var k in []) {
+	      arrayForIn.push(k);
+	    }
+
+	    _anomalies.push({
+	      at: Date.now(),
+	      group: groupObject.name,
+	      selector: groupObject.selector,
+	      key: String(key),
+	      elementType: _typeof_1(element),
+	      owner: owner,
+	      enumerable: descriptor ? descriptor.enumerable : null,
+	      valueType: _typeof_1(value),
+	      valueSource: typeof value === 'function' ? String(value).slice(0, 300) : String(value).slice(0, 120),
+	      arrayForIn: arrayForIn.slice(0, 50),
+	      selectedElements: groupObject.selectedElements.length,
+	      keysLength: keys.length
+	    });
+	  };
 
 	  _public.init = function () {
 	    runElementInitialisation();
@@ -7053,9 +7149,15 @@ var LogUI = (function () {
 	    try {
 	      for (_iterator.s(); !(_step = _iterator.n()).done;) {
 	        var groupObject = _step.value;
+	        var keys = Object.keys(groupObject.selectedElements);
 
-	        for (var i in Object.keys(groupObject.selectedElements)) {
+	        for (var i in keys) {
 	          var element = groupObject.selectedElements[i];
+
+	          if (!(element instanceof root.Element)) {
+	            recordAnomaly(groupObject, i, element, keys);
+	          }
+
 	          DOMHandlerHelpers.processElement(element, groupObject); // console.log(element);
 	          // console.log(Config.DOMProperties.get(element));
 	          // console.log('=====');
@@ -7069,7 +7171,7 @@ var LogUI = (function () {
 	  };
 
 	  return _public;
-	})();
+	})(window);
 
 	/*
 	    LogUI Client Library
@@ -7262,8 +7364,15 @@ var LogUI = (function () {
 
 	  _public.buildVersion = '0.5.4a';
 	  _public.buildEnvironment = 'production';
-	  _public.buildDate = 'Mon Oct 26 2026 15:02:23 GMT-0600 (Mountain Daylight Time)';
+	  _public.buildDate = 'Tue Oct 27 2026 14:29:07 GMT-0600 (Mountain Daylight Time)';
 	  _public.Config = Config;
+	  /* For diagnostics: when this bundle ran, and how its last init went. */
+
+	  _public.loadedAt = Date.now();
+	  var _initStartedAt = null;
+	  var _initCompletedAt = null;
+	  var _initError = null;
+	  var _initErrorStack = null;
 	  root.addEventListener('message', handleWindowMessages);
 	  console.log("Hello from LogUI inside ".concat(root.location, "!"));
 	  /* API calls */
@@ -7274,10 +7383,49 @@ var LogUI = (function () {
 	        while (1) {
 	          switch (_context.prev = _context.next) {
 	            case 0:
+	              _initStartedAt = Date.now();
+	              _initCompletedAt = null;
+	              _initError = null;
+	              _initErrorStack = null;
+	              _context.prev = 4;
+	              _context.next = 7;
+	              return initialise(suppliedConfigObject);
+
+	            case 7:
+	              _initCompletedAt = Date.now();
+	              _context.next = 15;
+	              break;
+
+	            case 10:
+	              _context.prev = 10;
+	              _context.t0 = _context["catch"](4);
+	              _initError = String(_context.t0 && _context.t0.message ? _context.t0.message : _context.t0);
+	              _initErrorStack = _context.t0 && _context.t0.stack ? String(_context.t0.stack) : null;
+	              throw _context.t0;
+
+	            case 15:
+	            case "end":
+	              return _context.stop();
+	          }
+	        }
+	      }, _callee, null, [[4, 10]]);
+	    }));
+
+	    return function (_x) {
+	      return _ref.apply(this, arguments);
+	    };
+	  }();
+
+	  var initialise = /*#__PURE__*/function () {
+	    var _ref2 = asyncToGenerator( /*#__PURE__*/regenerator.mark(function _callee2(suppliedConfigObject) {
+	      return regenerator.wrap(function _callee2$(_context2) {
+	        while (1) {
+	          switch (_context2.prev = _context2.next) {
+	            case 0:
 	              root.addEventListener('logUIShutdownRequest', _public.stop);
 
 	              if (suppliedConfigObject) {
-	                _context.next = 3;
+	                _context2.next = 3;
 	                break;
 	              }
 
@@ -7285,7 +7433,7 @@ var LogUI = (function () {
 
 	            case 3:
 	              if (Config.init(suppliedConfigObject)) {
-	                _context.next = 5;
+	                _context2.next = 5;
 	                break;
 	              }
 
@@ -7293,7 +7441,7 @@ var LogUI = (function () {
 
 	            case 5:
 	              if (MetadataHandler.init()) {
-	                _context.next = 7;
+	                _context2.next = 7;
 	                break;
 	              }
 
@@ -7301,7 +7449,7 @@ var LogUI = (function () {
 
 	            case 7:
 	              if (EventPackager.init()) {
-	                _context.next = 9;
+	                _context2.next = 9;
 	                break;
 	              }
 
@@ -7309,19 +7457,19 @@ var LogUI = (function () {
 
 	            case 9:
 	              if (SpecificFrameworkEvents.init()) {
-	                _context.next = 11;
+	                _context2.next = 11;
 	                break;
 	              }
 
 	              throw Error('The LogUI events component failed to initialise. Check console warnings to see what went wrong.');
 
 	            case 11:
-	              _context.next = 13;
+	              _context2.next = 13;
 	              return Dispatcher.init(suppliedConfigObject);
 
 	            case 13:
-	              if (_context.sent) {
-	                _context.next = 15;
+	              if (_context2.sent) {
+	                _context2.next = 15;
 	                break;
 	              }
 
@@ -7329,7 +7477,7 @@ var LogUI = (function () {
 
 	            case 15:
 	              if (DOMHandler.init()) {
-	                _context.next = 17;
+	                _context2.next = 17;
 	                break;
 	              }
 
@@ -7337,7 +7485,7 @@ var LogUI = (function () {
 
 	            case 17:
 	              if (EventHandlerController.init()) {
-	                _context.next = 19;
+	                _context2.next = 19;
 	                break;
 	              }
 
@@ -7354,14 +7502,14 @@ var LogUI = (function () {
 
 	            case 21:
 	            case "end":
-	              return _context.stop();
+	              return _context2.stop();
 	          }
 	        }
-	      }, _callee);
+	      }, _callee2);
 	    }));
 
-	    return function (_x) {
-	      return _ref.apply(this, arguments);
+	    return function initialise(_x2) {
+	      return _ref2.apply(this, arguments);
 	    };
 	  }();
 	  /* Author: Alex Ianta
@@ -7377,17 +7525,17 @@ var LogUI = (function () {
 
 
 	  _public.iframeInit = /*#__PURE__*/function () {
-	    var _ref2 = asyncToGenerator( /*#__PURE__*/regenerator.mark(function _callee2(suppliedConfigObject) {
-	      return regenerator.wrap(function _callee2$(_context2) {
+	    var _ref3 = asyncToGenerator( /*#__PURE__*/regenerator.mark(function _callee3(suppliedConfigObject) {
+	      return regenerator.wrap(function _callee3$(_context3) {
 	        while (1) {
-	          switch (_context2.prev = _context2.next) {
+	          switch (_context3.prev = _context3.next) {
 	            case 0:
 	              suppliedConfigObject = JSON.parse(suppliedConfigObject); //Pass config via string to avoid permissionn issues?
 
 	              console.log("Initalizing LogUI inside IFrame!");
 
 	              if (suppliedConfigObject) {
-	                _context2.next = 4;
+	                _context3.next = 4;
 	                break;
 	              }
 
@@ -7395,7 +7543,7 @@ var LogUI = (function () {
 
 	            case 4:
 	              if (Config.init(suppliedConfigObject)) {
-	                _context2.next = 6;
+	                _context3.next = 6;
 	                break;
 	              }
 
@@ -7403,7 +7551,7 @@ var LogUI = (function () {
 
 	            case 6:
 	              if (MetadataHandler.init()) {
-	                _context2.next = 8;
+	                _context3.next = 8;
 	                break;
 	              }
 
@@ -7411,7 +7559,7 @@ var LogUI = (function () {
 
 	            case 8:
 	              if (SpecificFrameworkEvents.init()) {
-	                _context2.next = 10;
+	                _context3.next = 10;
 	                break;
 	              }
 
@@ -7419,7 +7567,7 @@ var LogUI = (function () {
 
 	            case 10:
 	              if (DOMHandler.init()) {
-	                _context2.next = 12;
+	                _context3.next = 12;
 	                break;
 	              }
 
@@ -7427,7 +7575,7 @@ var LogUI = (function () {
 
 	            case 12:
 	              if (EventHandlerController.init()) {
-	                _context2.next = 14;
+	                _context3.next = 14;
 	                break;
 	              }
 
@@ -7439,14 +7587,14 @@ var LogUI = (function () {
 
 	            case 16:
 	            case "end":
-	              return _context2.stop();
+	              return _context3.stop();
 	          }
 	        }
-	      }, _callee2);
+	      }, _callee3);
 	    }));
 
-	    return function (_x2) {
-	      return _ref2.apply(this, arguments);
+	    return function (_x3) {
+	      return _ref3.apply(this, arguments);
 	    };
 	  }();
 
@@ -7477,14 +7625,47 @@ var LogUI = (function () {
 	  _public.isActive = function () {
 	    return Config.isActive() && Dispatcher.isActive();
 	  };
+	  /**
+	   * What OdoX's diagnostics report of LogUI: whether it runs, how its start went, how many elements it listens on,
+	   * and what its dispatcher sent. Read-only.
+	   */
 
-	  _public.stop = /*#__PURE__*/asyncToGenerator( /*#__PURE__*/regenerator.mark(function _callee3() {
-	    return regenerator.wrap(function _callee3$(_context3) {
+
+	  _public.diagnostics = function () {
+	    var stats = Dispatcher.stats ? Dispatcher.stats() : {};
+
+	    var orNull = function orNull(value) {
+	      return value === undefined ? null : value;
+	    };
+
+	    return {
+	      buildDate: _public.buildDate,
+	      loadedAt: _public.loadedAt,
+	      active: _public.isActive(),
+	      configActive: Config.isActive(),
+	      dispatcherActive: Dispatcher.isActive(),
+	      initStartedAt: _initStartedAt,
+	      initCompletedAt: _initCompletedAt,
+	      initError: _initError,
+	      initErrorStack: _initErrorStack,
+	      elementAnomalies: DOMHandler.anomalies ? DOMHandler.anomalies() : null,
+	      boundElements: Binder.boundCount ? Binder.boundCount() : null,
+	      observing: MutationObserverController.isObserving ? MutationObserverController.isObserving() : null,
+	      dispatched: orNull(stats.dispatched),
+	      lastDispatchAt: orNull(stats.lastDispatchAt),
+	      dispatchErrors: orNull(stats.errors),
+	      lastError: orNull(stats.lastError),
+	      sessionInfoAt: orNull(stats.sessionInfoAt)
+	    };
+	  };
+
+	  _public.stop = /*#__PURE__*/asyncToGenerator( /*#__PURE__*/regenerator.mark(function _callee4() {
+	    return regenerator.wrap(function _callee4$(_context4) {
 	      while (1) {
-	        switch (_context3.prev = _context3.next) {
+	        switch (_context4.prev = _context4.next) {
 	          case 0:
 	            if (_public.isActive()) {
-	              _context3.next = 2;
+	              _context4.next = 2;
 	              break;
 	            }
 
@@ -7500,7 +7681,7 @@ var LogUI = (function () {
 	            EventPackager.stop();
 	            MetadataHandler.stop();
 	            TinyMCEHandler.stop();
-	            _context3.next = 11;
+	            _context4.next = 11;
 	            return Dispatcher.stop();
 
 	          case 11:
@@ -7509,10 +7690,10 @@ var LogUI = (function () {
 
 	          case 13:
 	          case "end":
-	            return _context3.stop();
+	            return _context4.stop();
 	        }
 	      }
-	    }, _callee3);
+	    }, _callee4);
 	  }));
 
 	  _public.logCustomMessage = function (messageObject) {
