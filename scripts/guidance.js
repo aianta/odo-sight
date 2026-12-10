@@ -737,7 +737,7 @@ async function performUnchartedAction(action){
             performUnchartedClicks(action, 3)
             break;
         case "type":
-            performUnchartedType(action.text ?? '')
+            performUnchartedType(action.text ?? '', action.enterOnLineBreak !== false)
             break;
         case "key":
             performUnchartedKeyPress(action.keys ?? [])
@@ -1085,12 +1085,21 @@ function unchartedSelectContents(element){
 }
 
 /**
- * TypeText: types into the focused element. Each line break is an Enter key press between the text of the lines.
+ * TypeText: types into the focused element. With enterOnLineBreak (the default), each line break is an Enter key press
+ * between the text of the lines. Without it no key is pressed: a textarea or contenteditable element gets the line
+ * break as text, and any other element (a single-line input) drops it.
  */
-function performUnchartedType(text){
+function performUnchartedType(text, enterOnLineBreak = true){
     text.split('\n').forEach((line, index)=>{
         if(index > 0){
-            performUnchartedKeyPress(['enter'])
+            if(enterOnLineBreak){
+                performUnchartedKeyPress(['enter'])
+            }else{
+                const target = unchartedActiveElement()
+                if((target.tagName === 'TEXTAREA' || target.isContentEditable) && unchartedIsEditable(target)){
+                    unchartedInsertLineBreak(target)
+                }
+            }
         }
         if(line !== ''){
             unchartedTypeIntoFocused(line)

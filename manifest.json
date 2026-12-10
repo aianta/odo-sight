@@ -36,6 +36,7 @@
             "/scripts/guidanceRelay.js",
             "/scripts/guidanceConnector.js",
             "/scripts/background.js",
+            "/scripts/pageActivity.js",
             "/scripts/init.js"
             ]
     },

@@ -90,6 +90,34 @@ var GuidanceConnector = (function() {
     }
 
     /**
+     * Waits until the active tab of the current window has settled, see pageActivity.js.
+     * @param {{settleMs?: number, settleMaxMs?: number}} request the GET_SCREENSHOT request, which may set the timing.
+     * @returns {Promise<{waitedMs: number, cappedOut: boolean, pending: Array}|null>} PageActivity.whenSettled's result, or
+     * null if there is no PageActivity or it failed, so the tab is observed without waiting.
+     */
+    var _settleActiveTab = async function(request){
+        try{
+            if(typeof PageActivity === 'undefined'){
+                console.warn("[guidanceConnector.js] PageActivity is not loaded, observing without waiting for the page to settle")
+                return null
+            }
+            const currentWindow = await browser.windows.getCurrent({populate: true})
+            const activeTab = currentWindow.tabs.find(tab=>tab.active)
+            if(activeTab === undefined){
+                return null
+            }
+            const settle = await PageActivity.whenSettled(activeTab.id, {settleMs: request?.settleMs, maxWaitMs: request?.settleMaxMs})
+            if(settle.cappedOut){
+                console.warn("[guidanceConnector.js] The page was still busy after", settle.waitedMs, "ms, observing it anyway", settle.pending)
+            }
+            return settle
+        }catch(err){
+            console.error("[guidanceConnector.js] Failed to wait for the page to settle, observing without waiting", err)
+            return null
+        }
+    }
+
+    /**
      * Whether an event gets a screenshot: interaction events, and TinyMCE edits, which LogUI sends as INPUT_CHANGE custom events.
      */
     var _hasScreenshot = function(objectToSend){
@@ -120,14 +148,20 @@ var GuidanceConnector = (function() {
             switch(data.type){
                 case "GET_SCREENSHOT":
 
-                    //OdoBot asks for a screenshot once the page has settled after an uncharted step, and gets the
-                    //page's DOM snapshot with it.
-                    _observeActiveTab()
-                        .then(({screenshot, url, domSnapshot})=>{
+                    //OdoBot asks for a screenshot once OdoX has sent no event for a while after an uncharted step, and
+                    //gets the page's DOM snapshot with it. A slow load sends no event until it completes, so first wait
+                    //until the active tab has settled: no top-frame navigation pending and no relevant request in
+                    //flight, then idle for settleMs, at most settleMaxMs (see pageActivity.js for what counts). The
+                    //reply's `settle` says how long that took ({waitedMs, cappedOut, pending}); it is null when
+                    //PageActivity is missing or failed, in which case the tab is captured at once.
+                    _settleActiveTab(data)
+                        .then(settle=>_observeActiveTab().then(observation=>Object.assign(observation, {settle: settle})))
+                        .then(({screenshot, url, domSnapshot, settle})=>{
                             OdoBotSocket.reply(data, 'SCREENSHOT', {
                                 screenshot: screenshot,
                                 userLocation: url,
-                                domSnapshot: domSnapshot
+                                domSnapshot: domSnapshot,
+                                settle: settle
                             })
                         })
                         .catch(err=>console.error("[guidanceConnector.js] Failed to capture a screenshot", err))
