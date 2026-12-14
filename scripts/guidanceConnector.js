@@ -67,8 +67,12 @@ var GuidanceConnector = (function() {
     /**
      * Observes the active tab of the current window: captures it and takes its page's DOM snapshot at the same time, so
      * the two show the same moment.
-     * @returns {Promise<{screenshot: string, url: string, domSnapshot: string|null}>} as _captureActiveTab, and the page's
-     * DOM snapshot, a JSON string of {outerHTML, outerText}, or null if the page couldn't give one.
+     * @returns {Promise<{screenshot: string, url: string, domSnapshot: string|null, diagnostics: object}>} as
+     * _captureActiveTab, the page's DOM snapshot, a JSON string of {outerHTML, outerText}, or null if the page couldn't
+     * give one, and OdoX's diagnostics for that tab (see _public.diagnostics), taken at the same time. The diagnostics say
+     * whether the observed page logs events at all: a page whose LogUI never started sends none, so an observation is
+     * the only thing that can carry the report. A healthy page answers at once; one whose scripts are dead delays the
+     * observation by at most the diagnostics' own timeouts (1.5 s for the page, 2.5 s for the content script).
      */
     var _observeActiveTab = async function(){
         const currentWindow = await browser.windows.getCurrent({populate: true})
@@ -80,12 +84,15 @@ var GuidanceConnector = (function() {
                     console.error("[guidanceConnector.js] Failed to take the page's DOM snapshot, observing without one", err)
                     return null
                 })
+        const diagnostics = _public.diagnostics(activeTab)
+            .catch(err=>({error: String(err?.message ?? err)}))
         const imageUrl = await browser.tabs.captureVisibleTab(currentWindow.id, {format: 'png'})
         const imageBytes = await fetch(imageUrl).then(response=>response.arrayBuffer())
         return {
             screenshot: new Uint8Array(imageBytes).toBase64(),
             url: activeTab?.url,
-            domSnapshot: await domSnapshot
+            domSnapshot: await domSnapshot,
+            diagnostics: await diagnostics
         }
     }
 
@@ -156,11 +163,12 @@ var GuidanceConnector = (function() {
                     //PageActivity is missing or failed, in which case the tab is captured at once.
                     _settleActiveTab(data)
                         .then(settle=>_observeActiveTab().then(observation=>Object.assign(observation, {settle: settle})))
-                        .then(({screenshot, url, domSnapshot, settle})=>{
+                        .then(({screenshot, url, domSnapshot, diagnostics, settle})=>{
                             OdoBotSocket.reply(data, 'SCREENSHOT', {
                                 screenshot: screenshot,
                                 userLocation: url,
                                 domSnapshot: domSnapshot,
+                                diagnostics: diagnostics,
                                 settle: settle
                             })
                         })
@@ -191,7 +199,7 @@ var GuidanceConnector = (function() {
                      * one synchronous step, so no event is sent ahead of the Observation.
                      */
                     const observation = await _observeActiveTab()
-                        .then(({screenshot, url, domSnapshot})=>_public.packageObservation(url, screenshot, domSnapshot))
+                        .then(({screenshot, url, domSnapshot, diagnostics})=>_public.packageObservation(url, screenshot, domSnapshot, diagnostics))
                         .catch(err=>{
                             console.error("[guidanceConnector.js] Failed to capture the tab for the Observation", err)
                             return _public.packageObservation(undefined, undefined, undefined)
@@ -341,8 +349,9 @@ var GuidanceConnector = (function() {
     /**
      * OdoX's diagnostics, for OdoBot's Trajectory Debugger: the background's state, and the content script's and page's,
      * which the app tab's content script reports. A content script that doesn't answer is reported as unreachable.
+     * @param observedTab the tab to report on, for the diagnostics of an observation. Left out, the app tab is used.
      */
-    _public.diagnostics = async function(){
+    _public.diagnostics = async function(observedTab){
         const socket = OdoBotSocket.diagnostics? OdoBotSocket.diagnostics() : {state: OdoBotSocket.isOpen()? 'open' : 'closed'}
         const background = {
             socket: socket,
@@ -364,7 +373,7 @@ var GuidanceConnector = (function() {
 
         let content
         try{
-            const tab = await _appTab()
+            const tab = observedTab ?? await _appTab()
             if(tab === undefined){
                 content = {reachable: false, error: 'No web page is open'}
             }else{
@@ -401,8 +410,9 @@ var GuidanceConnector = (function() {
      * @param userLocation the url in the address bar.
      * @param screenshot a base64 encoded PNG of the visible part of the page.
      * @param domSnapshot the page's DOM snapshot, a JSON string of {outerHTML, outerText}, taken with the screenshot.
+     * @param diagnostics OdoX's diagnostics for the observed tab, taken with the screenshot.
      */
-    _public.packageObservation = function(userLocation, screenshot, domSnapshot){
+    _public.packageObservation = function(userLocation, screenshot, domSnapshot, diagnostics){
         let packageObject = _public.getBasicPackageObject()
 
         packageObject.eventType = 'customEvent'
@@ -411,7 +421,8 @@ var GuidanceConnector = (function() {
             trigger: 'START_TRANSMISSION',
             userLocation: userLocation,
             screenshot: screenshot,
-            domSnapshot: domSnapshot
+            domSnapshot: domSnapshot,
+            diagnostics: diagnostics
         }
 
         return packageObject

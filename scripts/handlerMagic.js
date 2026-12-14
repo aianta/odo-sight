@@ -100,7 +100,9 @@ confirm = function(){
     if(event.source !== window || !event.data || event.data.origin !== 'main.js' || event.data.type !== 'ODOX_DIAGNOSTICS_REQUEST'){
       return
     }
-    const logui = {present: typeof window.LogUI !== 'undefined'}
+    //The error that stopped logui.bundle.js from loading, which the bundle keeps itself (see log-ui-effects' rollup.config.js):
+    //the page's error event only says "Script error." for it. {message, stack, at}, or null.
+    const logui = {present: typeof window.LogUI !== 'undefined', loadError: odox.logUILoadError || null}
     try{
       if(logui.present){
         Object.assign(logui, window.LogUI.diagnostics ? window.LogUI.diagnostics() : {active: window.LogUI.isActive()})

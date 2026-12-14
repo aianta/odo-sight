@@ -1,5 +1,8 @@
+try {
 var LogUI = (function () {
 	'use strict';
+
+	var regeneratorRuntime;
 
 	function createCommonjsModule(fn, module) {
 		return module = { exports: {} }, fn(module, module.exports), module.exports;
@@ -7425,7 +7428,7 @@ var LogUI = (function () {
 
 	  _public.buildVersion = '0.5.4a';
 	  _public.buildEnvironment = 'production';
-	  _public.buildDate = 'Tue Oct 27 2026 14:40:15 GMT-0600 (Mountain Daylight Time)';
+	  _public.buildDate = 'Mon Dec 14 2026 09:35:04 GMT-0700 (Mountain Standard Time)';
 	  _public.Config = Config;
 	  /* For diagnostics: when this bundle ran, and how its last init went. */
 
@@ -7800,3 +7803,11 @@ var LogUI = (function () {
 	return main;
 
 }());
+} catch (error) {
+	(window.__odox = window.__odox || {marks: {}, errors: []}).logUILoadError = {
+		message: String(error),
+		stack: error && error.stack ? String(error.stack) : null,
+		at: Date.now()
+	};
+	throw error;
+}

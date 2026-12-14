@@ -100,7 +100,7 @@ test('events from content scripts are counted, and those of another session are 
 /**
  * Load handlerMagic.js into a page sandbox whose window delivers postMessage to its message listeners.
  */
-function loadPage({LogUI} = {}){
+function loadPage({LogUI, odox} = {}){
     const listeners = {}
     const posted = []
     const window = {
@@ -113,6 +113,9 @@ function loadPage({LogUI} = {}){
     }
     if(LogUI){
         window.LogUI = LogUI
+    }
+    if(odox){
+        window.__odox = odox
     }
     class Node {
         addEventListener(){}
@@ -155,9 +158,27 @@ test('the page reports its scripts, LogUI\'s state and the errors thrown in it',
     assert.equal(report.report.errors[0].source, 'prototype.js')
 })
 
+test('the error that stopped LogUI from loading is reported, whichever script ran first', async ()=>{
+    const loadError = {message: 'EvalError: call to Function() blocked by CSP', stack: 'runtime@logui.bundle.js:728', at: 1234}
+
+    const before = loadPage({odox: {marks: {}, errors: [], logUILoadError: loadError}})
+    before.ask('page-3')
+    const report = before.reports()[0].report
+    assert.equal(report.logui.present, false)
+    assert.equal(report.logui.loadError.message, loadError.message)
+    assert.equal(report.logui.loadError.stack, loadError.stack)
+    assert.ok(report.marks.handlerMagic > 0)
+
+    const after = loadPage()
+    after.window.__odox.logUILoadError = loadError
+    after.ask('page-4')
+    assert.equal(after.reports()[0].report.logui.loadError.message, loadError.message)
+})
+
 test('a page without LogUI says so', async ()=>{
     const page = loadPage()
     page.ask('page-2')
     assert.equal(page.reports()[0].report.logui.present, false)
+    assert.equal(page.reports()[0].report.logui.loadError, null)
     await flush()
 })
