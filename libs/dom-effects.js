@@ -5,7 +5,14 @@
     //Diagnostics, read by handlerMagic.js when OdoBot asks: whether this ran and observes, and what it emitted.
     const odox = window.__odox = window.__odox || {marks: {}, errors: []}
     odox.marks.domEffects = Date.now()
-    const stats = odox.domEffects = {observing: false, callbacks: 0, emitted: 0, skippedInactive: 0, lastEmitAt: null}
+    //synthetic: how many synthetic DOM_EFFECTs were sent. missed: see countMissed.
+    const stats = odox.domEffects = {
+        observing: false, callbacks: 0, emitted: 0, skippedInactive: 0, lastEmitAt: null, synthetic: 0,
+        missed: {changes: 0, callbacks: 0, add: 0, remove: 0, show: 0, hide: 0}
+    }
+
+    //Whether a DOM_EFFECT went out that belongs to the session. OdoX drops events without the session's id.
+    let reported = false
 
     const rootFields = [
         "outerHTML",
@@ -212,13 +219,6 @@
             }
         }
 
-        //Ensure LogUI is defined and active.
-        stats.callbacks++
-        if(!(window.LogUI && window.LogUI.isActive())){
-            stats.skippedInactive++
-            return
-        }
-
         const addedSet = new Set(added)
         const batches = [
             ['remove', removed.filter(node=>node.localName !== 'script' && node.localName !== 'style')],
@@ -226,6 +226,14 @@
             ['show', shown],
             ['hide', hidden]
         ]
+
+        //Ensure LogUI is defined and active.
+        stats.callbacks++
+        if(!(window.LogUI && window.LogUI.isActive())){
+            stats.skippedInactive++
+            countMissed(batches)
+            return
+        }
 
         let snapshot = null
         for(const [action, nodes] of batches){
@@ -253,11 +261,64 @@
             //Stringify nodes before we send it
             eventDetails.nodes = JSON.stringify(eventDetails.nodes)
 
-            window.LogUI.logCustomMessage(eventDetails)
+            send(eventDetails)
             stats.emitted++
-            stats.lastEmitAt = Date.now()
         }
     }
+
+    const send = function(eventDetails){
+        window.LogUI.logCustomMessage(eventDetails)
+        stats.lastEmitAt = Date.now()
+        if(window.LogUI.Config.sessionData.getSessionIDKey()){
+            reported = true
+        }
+    }
+
+    /**
+     * Count the changes of a callback that can't be reported, since LogUI doesn't run (yet): the elements that would have
+     * been in its DOM_EFFECTs. Text nodes have no xpath, and are left out there too.
+     */
+    const countMissed = function(batches){
+        let changes = 0
+        for(const [action, nodes] of batches){
+            const count = nodes.filter(node=>node.nodeType === Node.ELEMENT_NODE).length
+            stats.missed[action] += count
+            changes += count
+        }
+        if(changes > 0){
+            stats.missed.changes += changes
+            stats.missed.callbacks++
+        }
+    }
+
+    /**
+     * Report the page once, as soon as LogUI is ready, unless a change has been reported already. OdoBot notices a new page
+     * by its first DOM_EFFECT, so a page that doesn't change any more, or never does, would go unnoticed.
+     *
+     * The DOM_EFFECT is marked synthetic, since OdoX didn't observe this change. It holds the page as it is now, and how many
+     * changes were missed, which can be none. Its node is the body, without the HTML, which the snapshot has.
+     *
+     * Not for a page that was open before recording started: OdoBot knows that one, and a trajectory must not begin with
+     * the effects of a page.
+     */
+    const reportPageLoad = function(event){
+        if(!event.detail?.pageLoad || reported || stats.synthetic > 0){
+            return
+        }
+        const root = document.body ?? document.documentElement
+        const xpath = getElementTreeXPath(root)
+        send({
+            name: 'DOM_EFFECT',
+            action: 'add',
+            synthetic: true,
+            missed: Object.assign({}, stats.missed),
+            xpath: xpath,
+            nodes: JSON.stringify([{xpath: xpath, localName: root.localName, nodeName: root.nodeName, id: root.id, baseURI: root.baseURI}]),
+            domSnapshot: captureDOMSnapshot()
+        })
+        stats.synthetic++
+    }
+    window.addEventListener('odox:logui-ready', reportPageLoad)
 
     const observer = new MutationObserver(callback);
 
@@ -271,6 +332,12 @@
      */
     observer.observe(document.documentElement, observerOptions)
     stats.observing = true
+
+    //The scripts load independently. If LogUI was ready before this one ran, its event has been missed.
+    const ready = window.LogUI?.ready?.()
+    if(ready){
+        reportPageLoad({detail: ready})
+    }
 
 
 })(window)

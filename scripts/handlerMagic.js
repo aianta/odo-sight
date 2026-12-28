@@ -96,8 +96,11 @@ confirm = function(){
     keep({message: 'Unhandled rejection: ' + String(reason && reason.message ? reason.message : reason), source: reason && reason.stack ? String(reason.stack).split('\n')[1] : '', line: null, col: null, at: Date.now()})
   })
 
-  window.addEventListener('message', (event)=>{
-    if(event.source !== window || !event.data || event.data.origin !== 'main.js' || event.data.type !== 'ODOX_DIAGNOSTICS_REQUEST'){
+  //Kept from when this loads, in case the page replaces it.
+  const CustomEvent = window.CustomEvent
+  window.addEventListener('odox:to-page', (event)=>{
+    const request = event.detail
+    if(!request || request.origin !== 'main.js' || request.type !== 'ODOX_DIAGNOSTICS_REQUEST'){
       return
     }
     //The error that stopped logui.bundle.js from loading, which the bundle keeps itself (see log-ui-effects' rollup.config.js):
@@ -113,10 +116,10 @@ confirm = function(){
     }catch(err){
       logui.lastError = String(err && err.message ? err.message : err)
     }
-    window.postMessage({
+    window.dispatchEvent(new CustomEvent('odox:from-page', {detail: {
       origin: 'handlerMagic.js',
       type: 'ODOX_DIAGNOSTICS',
-      id: event.data.id,
+      id: request.id,
       report: {
         reachable: true,
         url: window.location.href,
@@ -125,7 +128,7 @@ confirm = function(){
         domEffects: odox.domEffects ? Object.assign({}, odox.domEffects) : null,
         errors: odox.errors.slice()
       }
-    }, '*')
+    }}))
   })
 })()
 

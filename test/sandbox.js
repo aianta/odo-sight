@@ -68,11 +68,13 @@ function loadPageScript(script = 'guidance.js'){
 
     const window = {
         addEventListener: (type, listener)=>{
-            if(type === 'message'){
+            if(type === 'odox:to-page'){
                 listeners.push(listener)
             }
         },
-        postMessage: data=>{
+        CustomEvent: class { constructor(type, {detail} = {}){ this.type = type; this.detail = detail } },
+        dispatchEvent: event=>{
+            const data = event.type === 'odox:from-page'? event.detail : null
             if(data?.origin === 'guidance.js' && data.type === 'GUIDANCE_MESSAGE'){
                 toOdoBot.push(data.message)
             }
@@ -94,8 +96,7 @@ function loadPageScript(script = 'guidance.js'){
     vm.runInContext(fs.readFileSync(file, 'utf8'), sandbox, {filename: file})
 
     const fromOdoBot = message=>listeners.forEach(listener=>listener({
-        source: window,
-        data: {origin: 'main.js', type: 'GUIDANCE_MESSAGE', message: message}
+        detail: {origin: 'main.js', type: 'GUIDANCE_MESSAGE', message: message}
     }))
 
     return {sandbox, fromOdoBot, toOdoBot}

@@ -4390,7 +4390,9 @@ var LogUI = (function () {
 	  var _public = {};
 	  var _isActive = false;
 	  var _isInIframe = false;
+	  //Kept from when this loads, in case the page replaces it.
 
+	  var _CustomEvent = root.CustomEvent;
 	  var _stats = {
 	    dispatched: 0,
 	    lastDispatchAt: null,
@@ -4408,11 +4410,22 @@ var LogUI = (function () {
 	  _public.isInIfrmae = function () {
 	    return _isInIframe;
 	  };
+	  /**
+	   * Send a message to OdoX's content script (main.js). It is a CustomEvent, which is delivered at once: Firefox holds
+	   * messages sent with window.postMessage back while a page loads, sometimes for seconds.
+	   */
+
+
+	  function sendToOdoX(message) {
+	    root.dispatchEvent(new _CustomEvent('odox:from-page', {
+	      detail: message
+	    }));
+	  }
 
 	  _public.init = function () {
 	    if (!_isActive) {
-	      root.addEventListener('message', handleMessage);
-	      root.postMessage({
+	      root.addEventListener('odox:to-page', handleMessage);
+	      sendToOdoX({
 	        origin: 'logui.bundle.js',
 	        type: 'GET_SESSION_INFO'
 	      });
@@ -4423,20 +4436,22 @@ var LogUI = (function () {
 	  };
 
 	  function handleMessage(event) {
-	    var _event$data;
+	    var message = event.detail;
 
-	    if (event.source === root && (event === null || event === void 0 ? void 0 : (_event$data = event.data) === null || _event$data === void 0 ? void 0 : _event$data.origin) === 'main.js') {
-	      console.log("odosightDispatcher got ".concat(event.data.type, " message."));
+	    if ((message === null || message === void 0 ? void 0 : message.origin) === 'main.js') {
+	      console.log("odosightDispatcher got ".concat(message.type, " message."));
 
-	      switch (event.data.type) {
+	      switch (message.type) {
 	        case "LOGUI_CACHE_OVERFLOW":
 	          root.dispatchEvent(new Event('logUIShutdownRequest'));
 	          break;
 
 	        case "SESSION_INFO":
 	          _stats.sessionInfoAt = Date.now();
-	          console.log("got session info! ".concat(JSON.stringify(event.data.sessionData, null, 4)));
-	          handleSessionConfig(event.data.sessionData);
+	          console.log("got session info! ".concat(JSON.stringify(message.sessionData, null, 4)));
+	          handleSessionConfig(message.sessionData); //From here on, events carry the session's id. main.js waits for this before it reports LogUI ready.
+
+	          root.dispatchEvent(new Event('logUISessionKnown'));
 	          break;
 	      }
 	    }
@@ -4447,7 +4462,7 @@ var LogUI = (function () {
 	      while (1) {
 	        switch (_context.prev = _context.next) {
 	          case 0:
-	            root.removeEventListener('message', handleMessage);
+	            root.removeEventListener('odox:to-page', handleMessage);
 	            _isActive = false;
 
 	          case 2:
@@ -4476,7 +4491,7 @@ var LogUI = (function () {
 
 	      try {
 	        var data = JSON.parse(JSON.stringify(objectToSend));
-	        window.postMessage({
+	        sendToOdoX({
 	          origin: 'logui.bundle.js',
 	          type: 'LOGUI_EVENT',
 	          payload: data
@@ -7428,7 +7443,7 @@ var LogUI = (function () {
 
 	  _public.buildVersion = '0.5.4a';
 	  _public.buildEnvironment = 'production';
-	  _public.buildDate = 'Mon Dec 14 2026 09:35:04 GMT-0700 (Mountain Standard Time)';
+	  _public.buildDate = 'Mon Dec 28 2026 12:11:05 GMT-0700 (Mountain Standard Time)';
 	  _public.Config = Config;
 	  /* For diagnostics: when this bundle ran, and how its last init went. */
 
@@ -7437,7 +7452,21 @@ var LogUI = (function () {
 	  var _initCompletedAt = null;
 	  var _initError = null;
 	  var _initErrorStack = null;
-	  root.addEventListener('message', handleWindowMessages);
+	  /* Whether the running LogUI has its session's details, whether it was started because the page loaded (rather than
+	   * because recording started on an open page), and whether it was reported ready. */
+
+	  var _sessionKnown = false;
+	  var _pageLoad = false;
+	  var _readyReported = false;
+	  /* Kept from when this loads, in case the page replaces it. */
+
+	  var _CustomEvent = root.CustomEvent; //OdoX's content script talks to the page with CustomEvents, see odosightDispatcher.js.
+
+	  root.addEventListener('odox:to-page', handleOdoXMessages);
+	  root.addEventListener('logUISessionKnown', function () {
+	    _sessionKnown = true;
+	    reportReady();
+	  });
 	  console.log("Hello from LogUI inside ".concat(root.location, "!"));
 	  /* API calls */
 
@@ -7457,28 +7486,58 @@ var LogUI = (function () {
 
 	            case 7:
 	              _initCompletedAt = Date.now();
-	              _context.next = 15;
+	              reportReady();
+	              _context.next = 16;
 	              break;
 
-	            case 10:
-	              _context.prev = 10;
+	            case 11:
+	              _context.prev = 11;
 	              _context.t0 = _context["catch"](4);
 	              _initError = String(_context.t0 && _context.t0.message ? _context.t0.message : _context.t0);
 	              _initErrorStack = _context.t0 && _context.t0.stack ? String(_context.t0.stack) : null;
 	              throw _context.t0;
 
-	            case 15:
+	            case 16:
 	            case "end":
 	              return _context.stop();
 	          }
 	        }
-	      }, _callee, null, [[4, 10]]);
+	      }, _callee, null, [[4, 11]]);
 	    }));
 
 	    return function (_x) {
 	      return _ref.apply(this, arguments);
 	    };
 	  }();
+	  /**
+	   * Tell the page's other OdoX scripts, once per start, that LogUI is ready: it runs, and what it logs carries the
+	   * session's id. dom-effects.js then reports the page.
+	   */
+
+
+	  var reportReady = function reportReady() {
+	    if (_readyReported || !_sessionKnown || _initCompletedAt === null || !_public.isActive()) {
+	      return;
+	    }
+
+	    _readyReported = true;
+	    root.dispatchEvent(new _CustomEvent('odox:logui-ready', {
+	      detail: {
+	        pageLoad: _pageLoad
+	      }
+	    }));
+	  };
+	  /**
+	   * For a script that loads too late to hear 'odox:logui-ready'.
+	   * @returns that event's detail if LogUI runs and was reported ready, otherwise null.
+	   */
+
+
+	  _public.ready = function () {
+	    return _readyReported && _public.isActive() ? {
+	      pageLoad: _pageLoad
+	    } : null;
+	  };
 
 	  var initialise = /*#__PURE__*/function () {
 	    var _ref2 = asyncToGenerator( /*#__PURE__*/regenerator.mark(function _callee2(suppliedConfigObject) {
@@ -7662,17 +7721,23 @@ var LogUI = (function () {
 	    };
 	  }();
 
-	  function handleWindowMessages(event) {
-	    var _event$data;
+	  function handleOdoXMessages(event) {
+	    var message = event.detail;
 
-	    if (event.source === window && (event === null || event === void 0 ? void 0 : (_event$data = event.data) === null || _event$data === void 0 ? void 0 : _event$data.origin) === 'main.js') {
-	      console.log("Got ".concat(event.data.type, " msg from 'main.js'"));
+	    if ((message === null || message === void 0 ? void 0 : message.origin) === 'main.js') {
+	      console.log("Got ".concat(message.type, " msg from 'main.js'"));
 
-	      switch (event.data.type) {
+	      switch (message.type) {
 	        case 'START_LOGUI':
 	          console.log("Starting LogUI, Dispatcher.isInIframe: ".concat(Dispatcher.isInIframe ? Dispatcher.isInIframe() : 'undefined'));
 
-	          _public.init(event.data.config);
+	          if (!_public.isActive()) {
+	            _sessionKnown = false;
+	            _readyReported = false;
+	            _pageLoad = message.pageLoad === true;
+	          }
+
+	          _public.init(message.config);
 
 	          break;
 

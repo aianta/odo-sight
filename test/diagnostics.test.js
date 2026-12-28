@@ -98,7 +98,7 @@ test('events from content scripts are counted, and those of another session are 
 })
 
 /**
- * Load handlerMagic.js into a page sandbox whose window delivers postMessage to its message listeners.
+ * Load handlerMagic.js into a page sandbox whose window delivers events to its listeners.
  */
 function loadPage({LogUI, odox} = {}){
     const listeners = {}
@@ -106,9 +106,12 @@ function loadPage({LogUI, odox} = {}){
     const window = {
         location: {href: 'http://site/admin/dashboard/'},
         addEventListener: (type, listener)=>{(listeners[type] ??= []).push(listener)},
-        postMessage: data=>{
-            posted.push(data)
-            ;(listeners.message ?? []).forEach(listener=>listener({source: window, data}))
+        CustomEvent: class { constructor(type, {detail} = {}){ this.type = type; this.detail = detail } },
+        dispatchEvent: event=>{
+            if(event.type === 'odox:from-page'){
+                posted.push(event.detail)
+            }
+            ;(listeners[event.type] ?? []).forEach(listener=>listener(event))
         }
     }
     if(LogUI){
@@ -128,7 +131,7 @@ function loadPage({LogUI, odox} = {}){
     vm.runInContext('var window = this.window;', sandbox)
     const file = path.join(__dirname, '..', 'scripts', 'handlerMagic.js')
     vm.runInContext(fs.readFileSync(file, 'utf8'), sandbox, {filename: file})
-    const ask = id=>window.postMessage({origin: 'main.js', type: 'ODOX_DIAGNOSTICS_REQUEST', id})
+    const ask = id=>window.dispatchEvent(new window.CustomEvent('odox:to-page', {detail: {origin: 'main.js', type: 'ODOX_DIAGNOSTICS_REQUEST', id}}))
     const reports = ()=>posted.filter(data=>data.origin === 'handlerMagic.js' && data.type === 'ODOX_DIAGNOSTICS')
     return {window, listeners, ask, reports}
 }

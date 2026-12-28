@@ -22,7 +22,8 @@ function runBundle(before = ''){
     vm.runInContext(`
         var window = this, self = this
         var console = {log(){}, warn(){}, error(){}}
-        var addEventListener = function(){}, removeEventListener = addEventListener, postMessage = addEventListener
+        var addEventListener = function(){}, removeEventListener = addEventListener, dispatchEvent = addEventListener
+        var CustomEvent = class {}, Event = class {}
         var setTimeout = function(){}, clearTimeout = setTimeout, setInterval = setTimeout, clearInterval = setTimeout
         var location = {href: 'http://site/page'}, navigator = {userAgent: ''}
         var document = {

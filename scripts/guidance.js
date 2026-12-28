@@ -25,13 +25,23 @@ const odoBot = {
         return Array.from(bytes, byte=>byte.toString(16).padStart(2, '0')).join('')
     },
 
+    //Kept from when this loads, in case the page replaces it.
+    CustomEvent: window.CustomEvent,
+
+    /**
+     * Hand main.js, the content script, a message. See sendToPage there for why it is a CustomEvent.
+     */
+    toContentScript: function(message){
+        window.dispatchEvent(new odoBot.CustomEvent('odox:from-page', {detail: message}))
+    },
+
     /**
      * Send a message to OdoBot.
      * @returns the message as sent.
      */
     send: function(type, fields = {}){
         const message = Object.assign({}, fields, {type: type, id: odoBot.newMessageId()})
-        window.postMessage({
+        odoBot.toContentScript({
             origin: 'guidance.js',
             type: 'GUIDANCE_MESSAGE',
             message: message
@@ -247,12 +257,9 @@ async function executeInstruction(data){
 }
 
 //Handle the messages OdoBot sends on the guidance channel, which main.js passes on.
-window.addEventListener("message", (event)=>{
-    if(event.source === window &&
-        event?.data?.origin === 'main.js' &&
-        event.data.type === 'GUIDANCE_MESSAGE'
-    ){
-        handleGuidanceMessage(event.data.message)
+window.addEventListener('odox:to-page', (event)=>{
+    if(event.detail?.origin === 'main.js' && event.detail.type === 'GUIDANCE_MESSAGE'){
+        handleGuidanceMessage(event.detail.message)
     }
 })
 
@@ -489,6 +496,13 @@ async function resolveDynamicXpathSites(dynamicXPath){
     //Collections of related elements sometimes load in a paginated fashion, attempt to detect this and include all elements if possible.
     let scrollableAncestor = hasScrollableParent(parentElement)
     await scrollToEndOrMax(scrollableAncestor, 10)
+
+    //Scrolling takes seconds, in which the page may have replaced the list, e.g. with a sorted one. Reading the list found
+    //before would then give its old order, and xpaths that lead to other elements by now.
+    parentElement = getElementByXpath(dynamicXPath.prefix)
+    if (parentElement == null){
+        return []
+    }
 
     let sites = [...parentElement.childNodes].filter(child=>child.localName === dynamicXPath.dynamicTag)
         .map((child, index)=>{
@@ -2036,7 +2050,7 @@ function clearHighlighting(){
 }
 
 //Tell main.js guidance.js is ready for OdoBot's messages. It connects the page to OdoBot if guidance mode is on.
-window.postMessage({
+odoBot.toContentScript({
     origin: 'guidance.js',
     type: 'GUIDANCE_READY'
 })

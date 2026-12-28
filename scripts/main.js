@@ -18,6 +18,32 @@
  * January 12, 2026 Update
  * Actually we're not going to do anything about iframes anymore. Simpler this way.
  */
+/**
+ * Send a message to OdoX's scripts in the page. Between the page and this content script, messages are CustomEvents,
+ * 'odox:to-page' and 'odox:from-page', which are delivered at once. Firefox holds messages sent with window.postMessage
+ * back while a page loads, sometimes for seconds, and LogUI then started too late to see the page change. All messages
+ * go the same way, so they stay in order.
+ *
+ * Firefox keeps the objects of page and content script apart, so each side gets a copy it may read.
+ */
+function sendToPage(message){
+    window.dispatchEvent(new CustomEvent('odox:to-page', {detail: cloneInto(message, window)}))
+}
+
+/**
+ * @param listener called with every message of OdoX's scripts in the page.
+ * @returns a function that stops it.
+ */
+function onMessageFromPage(listener){
+    const onEvent = (event)=>{
+        if(event.detail){
+            listener(cloneInto(event.detail, globalThis))
+        }
+    }
+    window.addEventListener('odox:from-page', onEvent)
+    return ()=>window.removeEventListener('odox:from-page', onEvent)
+}
+
 var handlerMagicScript = document.createElement('script')
 var logUIScript = document.createElement('script')
 var domeffectsScript = document.createElement('script')
@@ -44,11 +70,11 @@ logUIScript.onload = function(){
         const sessionReady = values[2]
 
         if(shouldTrace && sessionReady){
-            startLogUI2()
+            startLogUI2(true)
         }
 
-        if(shouldRecord && sessionReady){ 
-            startLogUI3()
+        if(shouldRecord && sessionReady){
+            startLogUI3(true)
         }
     })
     
@@ -166,11 +192,10 @@ browser.storage.local.onChanged.addListener(observeStateChange)
  * 1) GET_SESSION_INFO -> here main.js needs to fetch the session info from the extensions state and pass it back to logui.bundle.js
  * 2) LOGUI_EVENT -> this is a LogUI event that has been captured by the client, it must be relayed to background.js 
  */
-window.addEventListener("message", (event)=>{
-    if(event.source === window &&
-       event?.data?.origin === "logui.bundle.js"){
+onMessageFromPage((message)=>{
+    if(message.origin === "logui.bundle.js"){
 
-            switch(event.data.type){
+            switch(message.type){
                 case "GET_SESSION_INFO":
                     stateManager.sessionData()
                         .then((sessionData)=>{
@@ -182,8 +207,8 @@ window.addEventListener("message", (event)=>{
                         
                     break;
                 case "LOGUI_EVENT":
-                    noteFromPage(event.data.payload)
-                    browser.runtime.sendMessage(event.data)
+                    noteFromPage(message.payload)
+                    browser.runtime.sendMessage(message)
                         .then(()=>{
                             odoxDiagnostics.toBackground.count++
                             odoxDiagnostics.toBackground.lastAt = Date.now()
@@ -196,9 +221,8 @@ window.addEventListener("message", (event)=>{
             }
 
         }
-    if(event.source == window &&
-        event?.data?.origin === "guidance.js"){
-            switch(event.data.type){
+    if(message.origin === "guidance.js"){
+            switch(message.type){
                 case "GUIDANCE_READY":
                     guidanceScriptReady = true
                     connectGuidancePort()
@@ -206,7 +230,7 @@ window.addEventListener("message", (event)=>{
                 case "GUIDANCE_MESSAGE":
                     //Messages sent while there is no port, e.g. with guidance mode off, have nowhere to go.
                     if(guidancePort !== null){
-                        guidancePort.postMessage(event.data.message)
+                        guidancePort.postMessage(message.message)
                     }
                     break;
             }
@@ -234,7 +258,7 @@ function connectGuidancePort(){
 
         const port = browser.runtime.connect({name: _GUIDANCE_PORT_NAME})
         port.onMessage.addListener(message=>{
-            window.postMessage({
+            sendToPage({
                 origin: 'main.js',
                 type: 'GUIDANCE_MESSAGE',
                 message: message
@@ -291,19 +315,18 @@ function captureObservationDOMSnapshot(){
 function askPageForDiagnostics(timeoutMs){
     return new Promise(resolve=>{
         const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`
-        const listener = (event)=>{
-            if(event.source === window && event.data?.origin === 'handlerMagic.js' && event.data.type === 'ODOX_DIAGNOSTICS' && event.data.id === id){
-                clearTimeout(timer)
-                window.removeEventListener('message', listener)
-                resolve(event.data.report)
-            }
-        }
         const timer = setTimeout(()=>{
-            window.removeEventListener('message', listener)
+            stopListening()
             resolve({reachable: false, error: `The page scripts did not answer within ${timeoutMs} ms`})
         }, timeoutMs)
-        window.addEventListener('message', listener)
-        window.postMessage({origin: 'main.js', type: 'ODOX_DIAGNOSTICS_REQUEST', id: id})
+        const stopListening = onMessageFromPage((message)=>{
+            if(message.origin === 'handlerMagic.js' && message.type === 'ODOX_DIAGNOSTICS' && message.id === id){
+                clearTimeout(timer)
+                stopListening()
+                resolve(message.report)
+            }
+        })
+        sendToPage({origin: 'main.js', type: 'ODOX_DIAGNOSTICS_REQUEST', id: id})
     })
 }
 
@@ -339,14 +362,14 @@ browser.runtime.onMessage.addListener((message)=>{
 })
 
 function sendCacheOverflowError(){
-    window.postMessage({
+    sendToPage({
         origin: 'main.js',
         type: 'LOGUI_CACHE_OVERFLOW'
     })
 }
 
 function sendSessionInfo(data){
-    window.postMessage({
+    sendToPage({
         origin: 'main.js',
         type: 'SESSION_INFO',
         sessionData: data
@@ -356,15 +379,19 @@ function sendSessionInfo(data){
 /**
  * Starts LogUI client without setting an endpoint or flight auth token, 
  * for use in bot mode.
+ *
+ * @param {boolean} pageLoad whether it starts because the page loaded while OdoX was recording, rather than because
+ * recording started on an open page. Only then does dom-effects.js report the page, see reportPageLoad there.
  */
-function startLogUI3(){
+function startLogUI3(pageLoad = false){
     console.log("Starting LogUI for observing actions in bot mode")
     odoxDiagnostics.logUIStartRequestedAt = Date.now()
     stateManager.logUIConfig().then(config=>{
         config.odoSettings.captureSetContent = true
-        window.postMessage({
+        sendToPage({
             origin: 'main.js',
             type: 'START_LOGUI',
+            pageLoad: pageLoad,
             config: config
         })
         console.log('sent start command to logui.bundle.js')
@@ -373,9 +400,11 @@ function startLogUI3(){
 
 /**
  * Starts LogUI client with endpoint and flight auth token,
- * for use in sight mode. 
+ * for use in sight mode.
+ *
+ * @param {boolean} pageLoad see startLogUI3.
  */
-function startLogUI2(){
+function startLogUI2(pageLoad = false){
     Promise.all([
         stateManager.endpoint(),
         stateManager.flightAuthToken(),
@@ -392,9 +421,10 @@ function startLogUI2(){
         config.logUIConfiguration.endpoint = endpoint
         config.odoSettings.captureSetContent = false
 
-        window.postMessage({
+        sendToPage({
             origin: 'main.js',
             type: 'START_LOGUI',
+            pageLoad: pageLoad,
             config: config
         })
 
@@ -407,7 +437,7 @@ function startLogUI2(){
 }
 
 function stopLogUI2(){
-    window.postMessage({
+    sendToPage({
         origin: 'main.js',
         type: 'STOP_LOGUI'
     })

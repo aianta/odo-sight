@@ -66,3 +66,33 @@ uncharted observation's `details.settle` in the trajectory database.
 
 Tests: `test/pageActivity.test.js` has a case for each rule, plus a check that loading `pageActivity.js` leaves the
 `NETWORK_EVENT`s `background.js` packages unchanged.
+
+# Messages between the page and the content script
+
+`scripts/main.js`, the content script, and OdoX's scripts in the page (`guidance.js`, `handlerMagic.js`, `logui.bundle.js`)
+talk by `CustomEvent`s on `window`. The message, `{origin, type, ...}`, is the event's `detail`:
+
+- `odox:to-page`: from the content script;
+- `odox:from-page`: to the content script.
+
+Don't use `window.postMessage`. Firefox holds its messages back while a page loads, sometimes for seconds, and LogUI then
+starts too late. Don't mix the two either: messages have to stay in order, e.g. a click before its step's `EXECUTE_DONE`.
+`main.js` copies messages with `cloneInto`, since page and content script can't read each other's objects.
+
+Two more events stay within the page. LogUI sends `logUISessionKnown` when it has got the session's details, and
+`odox:logui-ready`, with `{pageLoad}`, once it runs and knows its session. `pageLoad` tells whether the page was loaded while
+OdoX was recording.
+
+# The page load report (synthetic `DOM_EFFECT`)
+
+`libs/dom-effects.js` can't report changes of the page while LogUI doesn't run yet, but it counts them. On
+`odox:logui-ready` it sends one `DOM_EFFECT` with `synthetic: true`, unless a change has been reported already or the page
+was open before recording started. It has the page's snapshot, and in `missed` how much was missed, which can be nothing.
+The scripts load independently, so `dom-effects.js` also asks `LogUI.ready()` once when it runs, in case it came too late
+for the event. The diagnostics have `synthetic`, how many reports were sent, and `missed`, which goes on counting whenever
+LogUI doesn't run, e.g. after recording stopped. What OdoBot does with
+it is in odo-bot, `docs/components/agent-runtime/event-capture.md`.
+
+`libs/logui.bundle.js` is built in the repository log-ui-effects (`npm run build:nouglify:odo-sight`). Don't edit it here.
+
+Tests: `test/pageChannel.test.js` for the messages, `test/domEffects.test.js` for the report.
