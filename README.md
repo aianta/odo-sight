@@ -75,13 +75,16 @@ talk by `CustomEvent`s on `window`. The message, `{origin, type, ...}`, is the e
 - `odox:to-page`: from the content script;
 - `odox:from-page`: to the content script.
 
-Don't use `window.postMessage`. Firefox holds its messages back while a page loads, sometimes for seconds, and LogUI then
-starts too late. Don't mix the two either: messages have to stay in order, e.g. a click before its step's `EXECUTE_DONE`.
+Don't use `window.postMessage`. Firefox probably holds its messages back while a page loads, sometimes for seconds, which
+made LogUI start too late. Don't mix the two either: messages have to stay in order, e.g. a click before its step's `EXECUTE_DONE`.
 `main.js` copies messages with `cloneInto`, since page and content script can't read each other's objects.
 
 Two more events stay within the page. LogUI sends `logUISessionKnown` when it has got the session's details, and
 `odox:logui-ready`, with `{pageLoad}`, once it runs and knows its session. `pageLoad` tells whether the page was loaded while
 OdoX was recording.
+
+`guidance.js` answers a `queryDom` with the items of a list. It scrolls the list to its end first, and then looks it up
+again, since the page may have replaced it meanwhile (`test/queryDom.test.js`).
 
 # The page load report (synthetic `DOM_EFFECT`)
 

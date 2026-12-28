@@ -20,8 +20,8 @@
  */
 /**
  * Send a message to OdoX's scripts in the page. Between the page and this content script, messages are CustomEvents,
- * 'odox:to-page' and 'odox:from-page', which are delivered at once. Firefox holds messages sent with window.postMessage
- * back while a page loads, sometimes for seconds, and LogUI then started too late to see the page change. All messages
+ * 'odox:to-page' and 'odox:from-page', which are delivered at once. Firefox probably holds messages sent with window.postMessage
+ * back while a page loads, sometimes for seconds: LogUI then started too late to see the page change. All messages
  * go the same way, so they stay in order.
  *
  * Firefox keeps the objects of page and content script apart, so each side gets a copy it may read.
