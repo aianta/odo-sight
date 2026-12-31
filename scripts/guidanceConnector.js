@@ -396,8 +396,14 @@ var GuidanceConnector = (function() {
         }
     }
 
-    _public.packageCustomEvent = function(eventDetails){
+    /**
+     * @param {Date} time when it happened, if that wasn't just now.
+     */
+    _public.packageCustomEvent = function(eventDetails, time){
         let packageObject = _public.getBasicPackageObject()
+        if(time !== undefined){
+            packageObject.timestamps.eventTimestamp = time
+        }
 
         packageObject.eventType = 'customEvent'
         packageObject.eventDetails = eventDetails

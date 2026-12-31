@@ -208,6 +208,11 @@ onMessageFromPage((message)=>{
                     break;
                 case "LOGUI_EVENT":
                     noteFromPage(message.payload)
+                    //The page the event happened on. LogUI delivers events at once, so this is still that page's address.
+                    //OdoBot notices page changes by it.
+                    if(message.payload?.eventDetails){
+                        message.payload.eventDetails.pageUrl = window.location.href
+                    }
                     browser.runtime.sendMessage(message)
                         .then(()=>{
                             odoxDiagnostics.toBackground.count++

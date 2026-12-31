@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "Odo Sight",
-    "version": "0.3",
+    "version": "0.4",
     "description": "Loads LogUI, dom-effects.js and provides additional supporting functionality for odo bot to map out an application.",
     "content_scripts": [
         {
@@ -37,6 +37,7 @@
             "/scripts/guidanceConnector.js",
             "/scripts/background.js",
             "/scripts/pageActivity.js",
+            "/scripts/navigationLog.js",
             "/scripts/init.js"
             ]
     },

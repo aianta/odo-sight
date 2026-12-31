@@ -88,6 +88,15 @@ test('events of the page are relayed at once and in order', ()=>{
     assert.deepEqual(tab.toBackground.map(message=>message.payload.n), [1, 2, 3])
 })
 
+test('events carry the address of the page they happened on', ()=>{
+    const tab = loadMain()
+    const send = ()=>tab.fromPage({origin: 'logui.bundle.js', type: 'LOGUI_EVENT', payload: {eventDetails: {name: 'ELEMENT_CLICK'}}})
+    send()
+    tab.window.location.href = 'http://site/next?q=1#end'
+    send()
+    assert.deepEqual(tab.toBackground.map(message=>message.payload.eventDetails.pageUrl), ['http://site/', 'http://site/next?q=1#end'])
+})
+
 test('window messages are no longer listened to', ()=>{
     assert.equal(loadMain().listeners.message, undefined)
 })

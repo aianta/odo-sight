@@ -12,7 +12,7 @@ Or if running manually
 
 # Observation settling (`GET_SCREENSHOT`)
 
-OdoBot observes each uncharted step with a `GET_SCREENSHOT` request. It sends one once OdoX has sent no event for a
+OdoBot observes each uncharted step with a `GET_SCREENSHOT` request. It sends one once OdoX has sent no event (other than `NAVIGATION`) for a
 while (OdoBot's quiet period, 1.5 s). That alone misses slow loads: OdoX sends a request's `NETWORK_EVENT` only when the
 request completes, so while a slow navigation or XHR is in flight the page looks quiet. So before capturing, OdoX waits
 for the observed tab to **settle** (`scripts/pageActivity.js`, called from `scripts/guidanceConnector.js`).
@@ -66,6 +66,16 @@ uncharted observation's `details.settle` in the trajectory database.
 
 Tests: `test/pageActivity.test.js` has a case for each rule, plus a check that loading `pageActivity.js` leaves the
 `NETWORK_EVENT`s `background.js` packages unchanged.
+
+# Page changes
+
+OdoBot works out page changes from the address that comes with each event of a page: `scripts/main.js` adds `pageUrl`, the
+whole `location.href`, to the event's details.
+
+`scripts/navigationLog.js` also reports each change of the address bar as the browser tells it (`webNavigation`,
+`tabs.onActivated`), as `NAVIGATION` custom events with the browser's time. OdoBot only records them and checks its own page
+changes against them. Fields and limits: `docs/components/agent-runtime/event-capture.md` in odo-bot, "What the browser reports".
+Tests: `test/navigationLog.test.js`, and `test/pageChannel.test.js` for `pageUrl`.
 
 # Messages between the page and the content script
 
