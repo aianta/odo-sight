@@ -4855,6 +4855,16 @@ var LogUI = (function () {
 
 	  return node;
 	};
+	/**
+	 * @param {Event} browserEvent a click.
+	 * @returns {boolean} whether a script of the page made it, on the page as a whole. Nobody clicked there: Canvas, for
+	 * example, calls document.body.click() on every click in its text editor. The clicks of agents are made by a script too, so
+	 * guidance.js of Odo Sight marks its own with fromOdoX.
+	 */
+
+	var isScriptedPageClick = function isScriptedPageClick(browserEvent) {
+	  return !browserEvent.isTrusted && !browserEvent.fromOdoX && ['html', 'body'].includes(browserEvent.target.localName);
+	};
 
 	/*
 	    Custom LogUI Event Handler
@@ -4909,6 +4919,10 @@ var LogUI = (function () {
 
 
 	  _handler.logUIEventCallback = function (element, browserEvent, trackingConfig) {
+	    if (isScriptedPageClick(browserEvent)) {
+	      return false; // Nothing is logged.
+	    }
+
 	    element['xpath'] = getElementTreeXPath(element); // One of the properties logged with the element.
 
 	    var returnObject = {
@@ -7516,7 +7530,7 @@ var LogUI = (function () {
 
 	  _public.buildVersion = '0.5.4a';
 	  _public.buildEnvironment = 'production';
-	  _public.buildDate = 'Thu Dec 31 2026 11:04:48 GMT-0700 (Mountain Standard Time)';
+	  _public.buildDate = 'Thu Dec 31 2026 12:10:27 GMT-0700 (Mountain Standard Time)';
 	  _public.Config = Config;
 	  /* For diagnostics: when this bundle ran, and how its last init went. */
 

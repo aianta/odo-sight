@@ -650,6 +650,7 @@ function performClick(element){
         "cancelable":true 
     }) 
 
+    clickEvent.fromOdoX = true //LogUI drops clicks on the page's body that a script made, except OdoX's.
     element.dispatchEvent(clickEvent);
 
 }
@@ -1028,7 +1029,9 @@ function unchartedDispatchClick(hit, detail){
         element.dispatchEvent(new view.PointerEvent('pointerup', pointerInit(0)))
     }
     element.dispatchEvent(new view.MouseEvent('mouseup', unchartedMouseInit(hit, detail, 0)))
-    element.dispatchEvent(new view.MouseEvent('click', unchartedMouseInit(hit, detail, 0)))
+    const click = new view.MouseEvent('click', unchartedMouseInit(hit, detail, 0))
+    click.fromOdoX = true //See performClick.
+    element.dispatchEvent(click)
 }
 
 function unchartedFocusForClick(hit, detail){
