@@ -21,8 +21,9 @@ const _defaultConfig = {
       pageResize: false
     },
     trackingConfiguration: {
-        /* Clicks on any element. LogUI logs a click once, for the innermost element on its path that a click group
-         * tracks; with '*' that is the clicked element itself. */
+        /* Clicks on any element. LogUI logs a click once. The event is about the link, button or other control that was
+         * meant, not the text or icon in it: see clickTarget.js in log-ui-effects. The groups below go by the innermost
+         * element. */
         'element-clicks': {
           selector: '*',
           event: 'click',

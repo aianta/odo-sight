@@ -4773,11 +4773,98 @@ var LogUI = (function () {
 		'default': change
 	});
 
-	function _createForOfIteratorHelper$3(o, allowArrayLike) { var it; if (typeof Symbol === "undefined" || o[Symbol.iterator] == null) { if (Array.isArray(o) || (it = _unsupportedIterableToArray$4(o)) || allowArrayLike && o && typeof o.length === "number") { if (it) o = it; var i = 0; var F = function F() {}; return { s: F, n: function n() { if (i >= o.length) return { done: true }; return { done: false, value: o[i++] }; }, e: function e(_e) { throw _e; }, f: F }; } throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method."); } var normalCompletion = true, didErr = false, err; return { s: function s() { it = o[Symbol.iterator](); }, n: function n() { var step = it.next(); normalCompletion = step.done; return step; }, e: function e(_e2) { didErr = true; err = _e2; }, f: function f() { try { if (!normalCompletion && it["return"] != null) it["return"](); } finally { if (didErr) throw err; } } }; }
+	/*
+	    Which element a click is about.
 
-	function _unsupportedIterableToArray$4(o, minLen) { if (!o) return; if (typeof o === "string") return _arrayLikeToArray$4(o, minLen); var n = Object.prototype.toString.call(o).slice(8, -1); if (n === "Object" && o.constructor) n = o.constructor.name; if (n === "Map" || n === "Set") return Array.from(o); if (n === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n)) return _arrayLikeToArray$4(o, minLen); }
+	    A click arrives at the innermost node under the pointer, such as the text or the icon in a button. This finds the
+	    element that was meant, the way a browser decides which element a click activates. Where the page builds its controls
+	    from plain elements, it goes by how they look and are marked.
 
-	function _arrayLikeToArray$4(arr, len) { if (len == null || len > arr.length) len = arr.length; for (var i = 0, arr2 = new Array(len); i < len; i++) { arr2[i] = arr[i]; } return arr2; }
+	    @module: Click Target
+	*/
+	var WIDGET_ROLES = ['button', 'link', 'checkbox', 'radio', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'treeitem', 'combobox', 'textbox', 'searchbox', 'slider', 'spinbutton'];
+	var INTERACTIVE = ['a[href]', 'area[href]', 'button', 'input', 'select', 'textarea', 'summary', 'label', '[contenteditable]:not([contenteditable="false"])'].concat(toConsumableArray(WIDGET_ROLES.map(function (role) {
+	  return "[role=\"".concat(role, "\"]");
+	}))).join(',');
+	/**
+	 * A label without a control is only text.
+	 */
+
+	var isPlainLabel = function isPlainLabel(element) {
+	  return element.localName === 'label' && !element.control;
+	};
+
+	var MARKED = '[onclick],[tabindex]:not([tabindex^="-"])';
+	/**
+	 * One of several alike. What a list or table has in common says nothing about which of its items was clicked, so a guess
+	 * never goes past one.
+	 */
+
+	var ITEM = 'li,tr,[role="listitem"],[role="row"]';
+
+	var hasPointer = function hasPointer(element) {
+	  return element.ownerDocument.defaultView.getComputedStyle(element).cursor === 'pointer';
+	};
+	/**
+	 * @param {Element} clicked the node that was clicked.
+	 * @returns {Element} the first of:
+	 *  1. the nearest element that is interactive by HTML or by its ARIA role. A label stands for itself, as its control
+	 *     can be hidden, and a select for its options, which have no place on the page while its list is closed;
+	 *  2. the outermost element with a pointer cursor around the node. The cursor is inherited, so that is where it was set;
+	 *  3. the nearest element with an onclick attribute, or that can be reached with the Tab key;
+	 *  4. the node itself.
+	 * After the first step, a part of an svg stands for the whole svg.
+	 */
+
+
+	var getClickTarget = function getClickTarget(clicked) {
+	  var interactive = clicked.closest(INTERACTIVE);
+
+	  while (interactive && isPlainLabel(interactive)) {
+	    interactive = interactive.parentElement.closest(INTERACTIVE);
+	  }
+
+	  if (interactive) {
+	    return interactive;
+	  }
+
+	  var node = clicked;
+
+	  while (node.ownerSVGElement) {
+	    node = node.ownerSVGElement;
+	  }
+
+	  var body = node.ownerDocument.body;
+
+	  if (hasPointer(node) && !hasPointer(body)) {
+	    var element = node;
+
+	    while (!element.matches(ITEM) && element.parentElement && hasPointer(element.parentElement)) {
+	      element = element.parentElement;
+	    }
+
+	    return element;
+	  }
+
+	  var marked = node.closest(MARKED);
+	  var item = node.closest(ITEM);
+
+	  if (marked && body.contains(marked) && marked !== body && (!item || item.contains(marked))) {
+	    return marked;
+	  }
+
+	  return node;
+	};
+
+	/*
+	    Custom LogUI Event Handler
+
+	    Reports a click for the element it is about, see clickTarget.js.
+
+	    @module: Bubble Click Handler
+	    @author: Alex Ianta
+	    @date: 2022-11-07
+	*/
 	var click = (function (root) {
 	  var _handler = {};
 	  _handler.browserEvents = ['click']; //This doesn't seem to matter...
@@ -4810,42 +4897,26 @@ var LogUI = (function () {
 	      outerText: document.documentElement.outerText
 	    };
 	    return JSON.stringify(result);
+	  };
+	  /**
+	   * @returns the element the click is about. Everything the event says, its bounding box included, is about this element.
+	   */
+
+
+	  _handler.getElement = function (browserEvent) {
+	    return getClickTarget(browserEvent.target);
 	  }; // Handle the click event
 
 
-	  _handler.logUIEventCallback = function (eventContext, browserEvent, trackingConfig) {
-	    // get elements whose listeners will be invoked from the browser event as it bubbles
-	    // https://developer.mozilla.org/en-US/docs/Web/API/Event/composedPath
-	    var eventPath = browserEvent.composedPath(); //Let's compute xpaths for each element
+	  _handler.logUIEventCallback = function (element, browserEvent, trackingConfig) {
+	    element['xpath'] = getElementTreeXPath(element); // One of the properties logged with the element.
 
-	    var _iterator = _createForOfIteratorHelper$3(eventPath),
-	        _step;
-
-	    try {
-	      for (_iterator.s(); !(_step = _iterator.n()).done;) {
-	        var element = _step.value;
-	        var element_xpath = getElementTreeXPath(element);
-
-	        if (element_xpath !== null) {
-	          //Don't bother inserting the field in elements without an xpath
-	          element['xpath'] = getElementTreeXPath(element);
-	        }
-	      } // Get the last element on the eventPath (which should be the html tag)
-	      // and include its outerHTML as a snapshot of the DOM at this time. 
-
-	    } catch (err) {
-	      _iterator.e(err);
-	    } finally {
-	      _iterator.f();
-	    }
-
-	    var rootElement = eventPath.find(function (e) {
-	      return e.localName === 'html';
-	    });
 	    var returnObject = {
 	      type: browserEvent.type,
-	      xpath: getElementTreeXPath(browserEvent.target),
-	      element: JSON.stringify(eventPath[0], _dom_properties_ext),
+	      xpath: element['xpath'],
+	      clickedXpath: getElementTreeXPath(browserEvent.target),
+	      // The innermost node, to check the choice of element by.
+	      element: JSON.stringify(element, _dom_properties_ext),
 	      domSnapshot: captureDOMSnapshot()
 	    };
 
@@ -5171,11 +5242,11 @@ var LogUI = (function () {
 		'default': sessionStorage$1
 	});
 
-	function _createForOfIteratorHelper$4(o, allowArrayLike) { var it; if (typeof Symbol === "undefined" || o[Symbol.iterator] == null) { if (Array.isArray(o) || (it = _unsupportedIterableToArray$5(o)) || allowArrayLike && o && typeof o.length === "number") { if (it) o = it; var i = 0; var F = function F() {}; return { s: F, n: function n() { if (i >= o.length) return { done: true }; return { done: false, value: o[i++] }; }, e: function e(_e) { throw _e; }, f: F }; } throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method."); } var normalCompletion = true, didErr = false, err; return { s: function s() { it = o[Symbol.iterator](); }, n: function n() { var step = it.next(); normalCompletion = step.done; return step; }, e: function e(_e2) { didErr = true; err = _e2; }, f: function f() { try { if (!normalCompletion && it["return"] != null) it["return"](); } finally { if (didErr) throw err; } } }; }
+	function _createForOfIteratorHelper$3(o, allowArrayLike) { var it; if (typeof Symbol === "undefined" || o[Symbol.iterator] == null) { if (Array.isArray(o) || (it = _unsupportedIterableToArray$4(o)) || allowArrayLike && o && typeof o.length === "number") { if (it) o = it; var i = 0; var F = function F() {}; return { s: F, n: function n() { if (i >= o.length) return { done: true }; return { done: false, value: o[i++] }; }, e: function e(_e) { throw _e; }, f: F }; } throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method."); } var normalCompletion = true, didErr = false, err; return { s: function s() { it = o[Symbol.iterator](); }, n: function n() { var step = it.next(); normalCompletion = step.done; return step; }, e: function e(_e2) { didErr = true; err = _e2; }, f: function f() { try { if (!normalCompletion && it["return"] != null) it["return"](); } finally { if (didErr) throw err; } } }; }
 
-	function _unsupportedIterableToArray$5(o, minLen) { if (!o) return; if (typeof o === "string") return _arrayLikeToArray$5(o, minLen); var n = Object.prototype.toString.call(o).slice(8, -1); if (n === "Object" && o.constructor) n = o.constructor.name; if (n === "Map" || n === "Set") return Array.from(o); if (n === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n)) return _arrayLikeToArray$5(o, minLen); }
+	function _unsupportedIterableToArray$4(o, minLen) { if (!o) return; if (typeof o === "string") return _arrayLikeToArray$4(o, minLen); var n = Object.prototype.toString.call(o).slice(8, -1); if (n === "Object" && o.constructor) n = o.constructor.name; if (n === "Map" || n === "Set") return Array.from(o); if (n === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n)) return _arrayLikeToArray$4(o, minLen); }
 
-	function _arrayLikeToArray$5(arr, len) { if (len == null || len > arr.length) len = arr.length; for (var i = 0, arr2 = new Array(len); i < len; i++) { arr2[i] = arr[i]; } return arr2; }
+	function _arrayLikeToArray$4(arr, len) { if (len == null || len > arr.length) len = arr.length; for (var i = 0, arr2 = new Array(len); i < len; i++) { arr2[i] = arr[i]; } return arr2; }
 
 	var _dirImport = {};
 
@@ -5250,7 +5321,7 @@ var LogUI = (function () {
 	    var observedNames = [];
 
 	    if (trackingConfig.hasOwnProperty('metadata')) {
-	      var _iterator = _createForOfIteratorHelper$4(trackingConfig.metadata),
+	      var _iterator = _createForOfIteratorHelper$3(trackingConfig.metadata),
 	          _step;
 
 	      try {
@@ -5291,11 +5362,11 @@ var LogUI = (function () {
 	  return _public;
 	})();
 
-	function _createForOfIteratorHelper$5(o, allowArrayLike) { var it; if (typeof Symbol === "undefined" || o[Symbol.iterator] == null) { if (Array.isArray(o) || (it = _unsupportedIterableToArray$6(o)) || allowArrayLike && o && typeof o.length === "number") { if (it) o = it; var i = 0; var F = function F() {}; return { s: F, n: function n() { if (i >= o.length) return { done: true }; return { done: false, value: o[i++] }; }, e: function e(_e) { throw _e; }, f: F }; } throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method."); } var normalCompletion = true, didErr = false, err; return { s: function s() { it = o[Symbol.iterator](); }, n: function n() { var step = it.next(); normalCompletion = step.done; return step; }, e: function e(_e2) { didErr = true; err = _e2; }, f: function f() { try { if (!normalCompletion && it["return"] != null) it["return"](); } finally { if (didErr) throw err; } } }; }
+	function _createForOfIteratorHelper$4(o, allowArrayLike) { var it; if (typeof Symbol === "undefined" || o[Symbol.iterator] == null) { if (Array.isArray(o) || (it = _unsupportedIterableToArray$5(o)) || allowArrayLike && o && typeof o.length === "number") { if (it) o = it; var i = 0; var F = function F() {}; return { s: F, n: function n() { if (i >= o.length) return { done: true }; return { done: false, value: o[i++] }; }, e: function e(_e) { throw _e; }, f: F }; } throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method."); } var normalCompletion = true, didErr = false, err; return { s: function s() { it = o[Symbol.iterator](); }, n: function n() { var step = it.next(); normalCompletion = step.done; return step; }, e: function e(_e2) { didErr = true; err = _e2; }, f: function f() { try { if (!normalCompletion && it["return"] != null) it["return"](); } finally { if (didErr) throw err; } } }; }
 
-	function _unsupportedIterableToArray$6(o, minLen) { if (!o) return; if (typeof o === "string") return _arrayLikeToArray$6(o, minLen); var n = Object.prototype.toString.call(o).slice(8, -1); if (n === "Object" && o.constructor) n = o.constructor.name; if (n === "Map" || n === "Set") return Array.from(o); if (n === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n)) return _arrayLikeToArray$6(o, minLen); }
+	function _unsupportedIterableToArray$5(o, minLen) { if (!o) return; if (typeof o === "string") return _arrayLikeToArray$5(o, minLen); var n = Object.prototype.toString.call(o).slice(8, -1); if (n === "Object" && o.constructor) n = o.constructor.name; if (n === "Map" || n === "Set") return Array.from(o); if (n === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n)) return _arrayLikeToArray$5(o, minLen); }
 
-	function _arrayLikeToArray$6(arr, len) { if (len == null || len > arr.length) len = arr.length; for (var i = 0, arr2 = new Array(len); i < len; i++) { arr2[i] = arr[i]; } return arr2; }
+	function _arrayLikeToArray$5(arr, len) { if (len == null || len > arr.length) len = arr.length; for (var i = 0, arr2 = new Array(len); i < len; i++) { arr2[i] = arr[i]; } return arr2; }
 	var formSubmission = (function (root) {
 	  var _handler = {};
 	  _handler.browserEvents = ['submit'];
@@ -5329,7 +5400,7 @@ var LogUI = (function () {
 	    var observedNames = [];
 
 	    if (trackingConfigProperties && trackingConfigProperties.hasOwnProperty('includeValues')) {
-	      var _iterator = _createForOfIteratorHelper$5(trackingConfigProperties.includeValues),
+	      var _iterator = _createForOfIteratorHelper$4(trackingConfigProperties.includeValues),
 	          _step;
 
 	      try {
@@ -5763,11 +5834,11 @@ var LogUI = (function () {
 	  return _public;
 	})();
 
-	function _createForOfIteratorHelper$6(o, allowArrayLike) { var it; if (typeof Symbol === "undefined" || o[Symbol.iterator] == null) { if (Array.isArray(o) || (it = _unsupportedIterableToArray$7(o)) || allowArrayLike && o && typeof o.length === "number") { if (it) o = it; var i = 0; var F = function F() {}; return { s: F, n: function n() { if (i >= o.length) return { done: true }; return { done: false, value: o[i++] }; }, e: function e(_e) { throw _e; }, f: F }; } throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method."); } var normalCompletion = true, didErr = false, err; return { s: function s() { it = o[Symbol.iterator](); }, n: function n() { var step = it.next(); normalCompletion = step.done; return step; }, e: function e(_e2) { didErr = true; err = _e2; }, f: function f() { try { if (!normalCompletion && it["return"] != null) it["return"](); } finally { if (didErr) throw err; } } }; }
+	function _createForOfIteratorHelper$5(o, allowArrayLike) { var it; if (typeof Symbol === "undefined" || o[Symbol.iterator] == null) { if (Array.isArray(o) || (it = _unsupportedIterableToArray$6(o)) || allowArrayLike && o && typeof o.length === "number") { if (it) o = it; var i = 0; var F = function F() {}; return { s: F, n: function n() { if (i >= o.length) return { done: true }; return { done: false, value: o[i++] }; }, e: function e(_e) { throw _e; }, f: F }; } throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method."); } var normalCompletion = true, didErr = false, err; return { s: function s() { it = o[Symbol.iterator](); }, n: function n() { var step = it.next(); normalCompletion = step.done; return step; }, e: function e(_e2) { didErr = true; err = _e2; }, f: function f() { try { if (!normalCompletion && it["return"] != null) it["return"](); } finally { if (didErr) throw err; } } }; }
 
-	function _unsupportedIterableToArray$7(o, minLen) { if (!o) return; if (typeof o === "string") return _arrayLikeToArray$7(o, minLen); var n = Object.prototype.toString.call(o).slice(8, -1); if (n === "Object" && o.constructor) n = o.constructor.name; if (n === "Map" || n === "Set") return Array.from(o); if (n === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n)) return _arrayLikeToArray$7(o, minLen); }
+	function _unsupportedIterableToArray$6(o, minLen) { if (!o) return; if (typeof o === "string") return _arrayLikeToArray$6(o, minLen); var n = Object.prototype.toString.call(o).slice(8, -1); if (n === "Object" && o.constructor) n = o.constructor.name; if (n === "Map" || n === "Set") return Array.from(o); if (n === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n)) return _arrayLikeToArray$6(o, minLen); }
 
-	function _arrayLikeToArray$7(arr, len) { if (len == null || len > arr.length) len = arr.length; for (var i = 0, arr2 = new Array(len); i < len; i++) { arr2[i] = arr[i]; } return arr2; }
+	function _arrayLikeToArray$6(arr, len) { if (len == null || len > arr.length) len = arr.length; for (var i = 0, arr2 = new Array(len); i < len; i++) { arr2[i] = arr[i]; } return arr2; }
 	RequiredFeatures.addFeature('WeakMap');
 	var DELAY_TIME = 50;
 	var scrollable = (function (root) {
@@ -5784,7 +5855,7 @@ var LogUI = (function () {
 	  };
 
 	  _handler.stop = function () {
-	    var _iterator = _createForOfIteratorHelper$6(globalHandles),
+	    var _iterator = _createForOfIteratorHelper$5(globalHandles),
 	        _step;
 
 	    try {
@@ -6187,11 +6258,11 @@ var LogUI = (function () {
 	  return 0;
 	};
 
-	function _createForOfIteratorHelper$7(o, allowArrayLike) { var it; if (typeof Symbol === "undefined" || o[Symbol.iterator] == null) { if (Array.isArray(o) || (it = _unsupportedIterableToArray$8(o)) || allowArrayLike && o && typeof o.length === "number") { if (it) o = it; var i = 0; var F = function F() {}; return { s: F, n: function n() { if (i >= o.length) return { done: true }; return { done: false, value: o[i++] }; }, e: function e(_e) { throw _e; }, f: F }; } throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method."); } var normalCompletion = true, didErr = false, err; return { s: function s() { it = o[Symbol.iterator](); }, n: function n() { var step = it.next(); normalCompletion = step.done; return step; }, e: function e(_e2) { didErr = true; err = _e2; }, f: function f() { try { if (!normalCompletion && it["return"] != null) it["return"](); } finally { if (didErr) throw err; } } }; }
+	function _createForOfIteratorHelper$6(o, allowArrayLike) { var it; if (typeof Symbol === "undefined" || o[Symbol.iterator] == null) { if (Array.isArray(o) || (it = _unsupportedIterableToArray$7(o)) || allowArrayLike && o && typeof o.length === "number") { if (it) o = it; var i = 0; var F = function F() {}; return { s: F, n: function n() { if (i >= o.length) return { done: true }; return { done: false, value: o[i++] }; }, e: function e(_e) { throw _e; }, f: F }; } throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method."); } var normalCompletion = true, didErr = false, err; return { s: function s() { it = o[Symbol.iterator](); }, n: function n() { var step = it.next(); normalCompletion = step.done; return step; }, e: function e(_e2) { didErr = true; err = _e2; }, f: function f() { try { if (!normalCompletion && it["return"] != null) it["return"](); } finally { if (didErr) throw err; } } }; }
 
-	function _unsupportedIterableToArray$8(o, minLen) { if (!o) return; if (typeof o === "string") return _arrayLikeToArray$8(o, minLen); var n = Object.prototype.toString.call(o).slice(8, -1); if (n === "Object" && o.constructor) n = o.constructor.name; if (n === "Map" || n === "Set") return Array.from(o); if (n === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n)) return _arrayLikeToArray$8(o, minLen); }
+	function _unsupportedIterableToArray$7(o, minLen) { if (!o) return; if (typeof o === "string") return _arrayLikeToArray$7(o, minLen); var n = Object.prototype.toString.call(o).slice(8, -1); if (n === "Object" && o.constructor) n = o.constructor.name; if (n === "Map" || n === "Set") return Array.from(o); if (n === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n)) return _arrayLikeToArray$7(o, minLen); }
 
-	function _arrayLikeToArray$8(arr, len) { if (len == null || len > arr.length) len = arr.length; for (var i = 0, arr2 = new Array(len); i < len; i++) { arr2[i] = arr[i]; } return arr2; }
+	function _arrayLikeToArray$7(arr, len) { if (len == null || len > arr.length) len = arr.length; for (var i = 0, arr2 = new Array(len); i < len; i++) { arr2[i] = arr[i]; } return arr2; }
 	var DOMHandlerHelpers = (function (root) {
 	  var _public = {};
 	  _public.generators = {
@@ -6259,7 +6330,7 @@ var LogUI = (function () {
 	          switch (_context2.prev = _context2.next) {
 	            case 0:
 	              observed = new Map();
-	              _iterator = _createForOfIteratorHelper$7(_public.generators.trackingConfig());
+	              _iterator = _createForOfIteratorHelper$6(_public.generators.trackingConfig());
 	              _context2.prev = 2;
 
 	              _iterator.s();
@@ -6271,7 +6342,7 @@ var LogUI = (function () {
 	              }
 
 	              groupObject = _step.value;
-	              _iterator2 = _createForOfIteratorHelper$7(groupObject.selectedElements);
+	              _iterator2 = _createForOfIteratorHelper$6(groupObject.selectedElements);
 	              _context2.prev = 7;
 
 	              _iterator2.s();
@@ -6356,7 +6427,7 @@ var LogUI = (function () {
 	    if (Config.DOMProperties.has(element)) {
 	      var DOMProperties = Config.DOMProperties.get(element);
 
-	      var _iterator3 = _createForOfIteratorHelper$7(groupObject.eventsList),
+	      var _iterator3 = _createForOfIteratorHelper$6(groupObject.eventsList),
 	          _step3;
 
 	      try {
@@ -6495,16 +6566,18 @@ var LogUI = (function () {
 	    }
 
 	    var eventHandler = EventHandlerController.getEventHandler(trackingConfig.event);
-	    var packageEvent = false;
+	    var packageEvent = false; // The element the event is about: the tracked one, unless the handler names another.
+
+	    var element = eventHandler && eventHandler.getElement ? eventHandler.getElement(browserEvent) : this;
 
 	    if (eventHandler) {
-	      packageEvent = eventHandler.logUIEventCallback(this, browserEvent, trackingConfig);
+	      packageEvent = eventHandler.logUIEventCallback(element, browserEvent, trackingConfig);
 	    } else {
 	      packageEvent = _defaultEventCallbackHandler(this, browserEvent, trackingConfig);
 	    }
 
 	    if (packageEvent) {
-	      EventPackager.packageInteractionEvent(this, packageEvent, trackingConfig);
+	      EventPackager.packageInteractionEvent(element, packageEvent, trackingConfig);
 	    }
 	  };
 
@@ -6523,17 +6596,17 @@ var LogUI = (function () {
 	  return _public;
 	})();
 
-	function _createForOfIteratorHelper$8(o, allowArrayLike) { var it; if (typeof Symbol === "undefined" || o[Symbol.iterator] == null) { if (Array.isArray(o) || (it = _unsupportedIterableToArray$9(o)) || allowArrayLike && o && typeof o.length === "number") { if (it) o = it; var i = 0; var F = function F() {}; return { s: F, n: function n() { if (i >= o.length) return { done: true }; return { done: false, value: o[i++] }; }, e: function e(_e) { throw _e; }, f: F }; } throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method."); } var normalCompletion = true, didErr = false, err; return { s: function s() { it = o[Symbol.iterator](); }, n: function n() { var step = it.next(); normalCompletion = step.done; return step; }, e: function e(_e2) { didErr = true; err = _e2; }, f: function f() { try { if (!normalCompletion && it["return"] != null) it["return"](); } finally { if (didErr) throw err; } } }; }
+	function _createForOfIteratorHelper$7(o, allowArrayLike) { var it; if (typeof Symbol === "undefined" || o[Symbol.iterator] == null) { if (Array.isArray(o) || (it = _unsupportedIterableToArray$8(o)) || allowArrayLike && o && typeof o.length === "number") { if (it) o = it; var i = 0; var F = function F() {}; return { s: F, n: function n() { if (i >= o.length) return { done: true }; return { done: false, value: o[i++] }; }, e: function e(_e) { throw _e; }, f: F }; } throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method."); } var normalCompletion = true, didErr = false, err; return { s: function s() { it = o[Symbol.iterator](); }, n: function n() { var step = it.next(); normalCompletion = step.done; return step; }, e: function e(_e2) { didErr = true; err = _e2; }, f: function f() { try { if (!normalCompletion && it["return"] != null) it["return"](); } finally { if (didErr) throw err; } } }; }
 
-	function _unsupportedIterableToArray$9(o, minLen) { if (!o) return; if (typeof o === "string") return _arrayLikeToArray$9(o, minLen); var n = Object.prototype.toString.call(o).slice(8, -1); if (n === "Object" && o.constructor) n = o.constructor.name; if (n === "Map" || n === "Set") return Array.from(o); if (n === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n)) return _arrayLikeToArray$9(o, minLen); }
+	function _unsupportedIterableToArray$8(o, minLen) { if (!o) return; if (typeof o === "string") return _arrayLikeToArray$8(o, minLen); var n = Object.prototype.toString.call(o).slice(8, -1); if (n === "Object" && o.constructor) n = o.constructor.name; if (n === "Map" || n === "Set") return Array.from(o); if (n === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n)) return _arrayLikeToArray$8(o, minLen); }
 
-	function _arrayLikeToArray$9(arr, len) { if (len == null || len > arr.length) len = arr.length; for (var i = 0, arr2 = new Array(len); i < len; i++) { arr2[i] = arr[i]; } return arr2; }
+	function _arrayLikeToArray$8(arr, len) { if (len == null || len > arr.length) len = arr.length; for (var i = 0, arr2 = new Array(len); i < len; i++) { arr2[i] = arr[i]; } return arr2; }
 	var Binder = (function (root) {
 	  var _public = {};
 	  var _bound = 0; //How many elements have LogUI listeners, for diagnostics.
 
 	  _public.init = function () {
-	    var _iterator = _createForOfIteratorHelper$8(DOMHandlerHelpers.generators.uniqueElements()),
+	    var _iterator = _createForOfIteratorHelper$7(DOMHandlerHelpers.generators.uniqueElements()),
 	        _step;
 
 	    try {
@@ -6550,7 +6623,7 @@ var LogUI = (function () {
 	  };
 
 	  _public.stop = function () {
-	    var _iterator2 = _createForOfIteratorHelper$8(DOMHandlerHelpers.generators.uniqueElements()),
+	    var _iterator2 = _createForOfIteratorHelper$7(DOMHandlerHelpers.generators.uniqueElements()),
 	        _step2;
 
 	    try {
@@ -6580,7 +6653,7 @@ var LogUI = (function () {
 	    var elementDOMProperties = Config.DOMProperties.get(element);
 	    var events = 0;
 
-	    var _iterator3 = _createForOfIteratorHelper$8(elementDOMProperties.getEventList()),
+	    var _iterator3 = _createForOfIteratorHelper$7(elementDOMProperties.getEventList()),
 	        _step3;
 
 	    try {
@@ -6603,7 +6676,7 @@ var LogUI = (function () {
 	  _public.unbind = function (element) {
 	    var elementDOMProperties = Config.DOMProperties.get(element);
 
-	    var _iterator4 = _createForOfIteratorHelper$8(elementDOMProperties.getEventList()),
+	    var _iterator4 = _createForOfIteratorHelper$7(elementDOMProperties.getEventList()),
 	        _step4;
 
 	    try {
@@ -7024,11 +7097,11 @@ var LogUI = (function () {
 	  return _public;
 	})();
 
-	function _createForOfIteratorHelper$9(o, allowArrayLike) { var it; if (typeof Symbol === "undefined" || o[Symbol.iterator] == null) { if (Array.isArray(o) || (it = _unsupportedIterableToArray$a(o)) || allowArrayLike && o && typeof o.length === "number") { if (it) o = it; var i = 0; var F = function F() {}; return { s: F, n: function n() { if (i >= o.length) return { done: true }; return { done: false, value: o[i++] }; }, e: function e(_e) { throw _e; }, f: F }; } throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method."); } var normalCompletion = true, didErr = false, err; return { s: function s() { it = o[Symbol.iterator](); }, n: function n() { var step = it.next(); normalCompletion = step.done; return step; }, e: function e(_e2) { didErr = true; err = _e2; }, f: function f() { try { if (!normalCompletion && it["return"] != null) it["return"](); } finally { if (didErr) throw err; } } }; }
+	function _createForOfIteratorHelper$8(o, allowArrayLike) { var it; if (typeof Symbol === "undefined" || o[Symbol.iterator] == null) { if (Array.isArray(o) || (it = _unsupportedIterableToArray$9(o)) || allowArrayLike && o && typeof o.length === "number") { if (it) o = it; var i = 0; var F = function F() {}; return { s: F, n: function n() { if (i >= o.length) return { done: true }; return { done: false, value: o[i++] }; }, e: function e(_e) { throw _e; }, f: F }; } throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method."); } var normalCompletion = true, didErr = false, err; return { s: function s() { it = o[Symbol.iterator](); }, n: function n() { var step = it.next(); normalCompletion = step.done; return step; }, e: function e(_e2) { didErr = true; err = _e2; }, f: function f() { try { if (!normalCompletion && it["return"] != null) it["return"](); } finally { if (didErr) throw err; } } }; }
 
-	function _unsupportedIterableToArray$a(o, minLen) { if (!o) return; if (typeof o === "string") return _arrayLikeToArray$a(o, minLen); var n = Object.prototype.toString.call(o).slice(8, -1); if (n === "Object" && o.constructor) n = o.constructor.name; if (n === "Map" || n === "Set") return Array.from(o); if (n === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n)) return _arrayLikeToArray$a(o, minLen); }
+	function _unsupportedIterableToArray$9(o, minLen) { if (!o) return; if (typeof o === "string") return _arrayLikeToArray$9(o, minLen); var n = Object.prototype.toString.call(o).slice(8, -1); if (n === "Object" && o.constructor) n = o.constructor.name; if (n === "Map" || n === "Set") return Array.from(o); if (n === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n)) return _arrayLikeToArray$9(o, minLen); }
 
-	function _arrayLikeToArray$a(arr, len) { if (len == null || len > arr.length) len = arr.length; for (var i = 0, arr2 = new Array(len); i < len; i++) { arr2[i] = arr[i]; } return arr2; }
+	function _arrayLikeToArray$9(arr, len) { if (len == null || len > arr.length) len = arr.length; for (var i = 0, arr2 = new Array(len); i < len; i++) { arr2[i] = arr[i]; } return arr2; }
 	var MutationObserverController = (function (root) {
 	  var _public = {};
 	  var _mutationObserver = null;
@@ -7060,7 +7133,7 @@ var LogUI = (function () {
 	  };
 
 	  var observerCallback = function observerCallback(mutationsList) {
-	    var _iterator = _createForOfIteratorHelper$9(mutationsList),
+	    var _iterator = _createForOfIteratorHelper$8(mutationsList),
 	        _step;
 
 	    try {
@@ -7068,7 +7141,7 @@ var LogUI = (function () {
 	        var record = _step.value;
 
 	        if (record.type == 'childList') {
-	          var _iterator2 = _createForOfIteratorHelper$9(record.addedNodes),
+	          var _iterator2 = _createForOfIteratorHelper$8(record.addedNodes),
 	              _step2;
 
 	          try {
@@ -7107,7 +7180,7 @@ var LogUI = (function () {
 	  var processAddedElement = function processAddedElement(element) {
 	    var shallBind = false;
 
-	    var _iterator3 = _createForOfIteratorHelper$9(DOMHandlerHelpers.generators.trackingConfig()),
+	    var _iterator3 = _createForOfIteratorHelper$8(DOMHandlerHelpers.generators.trackingConfig()),
 	        _step3;
 
 	    try {
@@ -7133,11 +7206,11 @@ var LogUI = (function () {
 	  return _public;
 	})(window);
 
-	function _createForOfIteratorHelper$a(o, allowArrayLike) { var it; if (typeof Symbol === "undefined" || o[Symbol.iterator] == null) { if (Array.isArray(o) || (it = _unsupportedIterableToArray$b(o)) || allowArrayLike && o && typeof o.length === "number") { if (it) o = it; var i = 0; var F = function F() {}; return { s: F, n: function n() { if (i >= o.length) return { done: true }; return { done: false, value: o[i++] }; }, e: function e(_e) { throw _e; }, f: F }; } throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method."); } var normalCompletion = true, didErr = false, err; return { s: function s() { it = o[Symbol.iterator](); }, n: function n() { var step = it.next(); normalCompletion = step.done; return step; }, e: function e(_e2) { didErr = true; err = _e2; }, f: function f() { try { if (!normalCompletion && it["return"] != null) it["return"](); } finally { if (didErr) throw err; } } }; }
+	function _createForOfIteratorHelper$9(o, allowArrayLike) { var it; if (typeof Symbol === "undefined" || o[Symbol.iterator] == null) { if (Array.isArray(o) || (it = _unsupportedIterableToArray$a(o)) || allowArrayLike && o && typeof o.length === "number") { if (it) o = it; var i = 0; var F = function F() {}; return { s: F, n: function n() { if (i >= o.length) return { done: true }; return { done: false, value: o[i++] }; }, e: function e(_e) { throw _e; }, f: F }; } throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method."); } var normalCompletion = true, didErr = false, err; return { s: function s() { it = o[Symbol.iterator](); }, n: function n() { var step = it.next(); normalCompletion = step.done; return step; }, e: function e(_e2) { didErr = true; err = _e2; }, f: function f() { try { if (!normalCompletion && it["return"] != null) it["return"](); } finally { if (didErr) throw err; } } }; }
 
-	function _unsupportedIterableToArray$b(o, minLen) { if (!o) return; if (typeof o === "string") return _arrayLikeToArray$b(o, minLen); var n = Object.prototype.toString.call(o).slice(8, -1); if (n === "Object" && o.constructor) n = o.constructor.name; if (n === "Map" || n === "Set") return Array.from(o); if (n === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n)) return _arrayLikeToArray$b(o, minLen); }
+	function _unsupportedIterableToArray$a(o, minLen) { if (!o) return; if (typeof o === "string") return _arrayLikeToArray$a(o, minLen); var n = Object.prototype.toString.call(o).slice(8, -1); if (n === "Object" && o.constructor) n = o.constructor.name; if (n === "Map" || n === "Set") return Array.from(o); if (n === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n)) return _arrayLikeToArray$a(o, minLen); }
 
-	function _arrayLikeToArray$b(arr, len) { if (len == null || len > arr.length) len = arr.length; for (var i = 0, arr2 = new Array(len); i < len; i++) { arr2[i] = arr[i]; } return arr2; }
+	function _arrayLikeToArray$a(arr, len) { if (len == null || len > arr.length) len = arr.length; for (var i = 0, arr2 = new Array(len); i < len; i++) { arr2[i] = arr[i]; } return arr2; }
 	var DOMHandler = (function (root) {
 	  var _public = {};
 	  /* For diagnostics: what runElementInitialisation got that wasn't an element, see recordAnomaly. */
@@ -7223,7 +7296,7 @@ var LogUI = (function () {
 
 
 	  var runElementInitialisation = function runElementInitialisation() {
-	    var _iterator = _createForOfIteratorHelper$a(DOMHandlerHelpers.generators.trackingConfig()),
+	    var _iterator = _createForOfIteratorHelper$9(DOMHandlerHelpers.generators.trackingConfig()),
 	        _step;
 
 	    try {
@@ -7443,7 +7516,7 @@ var LogUI = (function () {
 
 	  _public.buildVersion = '0.5.4a';
 	  _public.buildEnvironment = 'production';
-	  _public.buildDate = 'Mon Dec 28 2026 12:11:05 GMT-0700 (Mountain Standard Time)';
+	  _public.buildDate = 'Thu Dec 31 2026 11:04:48 GMT-0700 (Mountain Standard Time)';
 	  _public.Config = Config;
 	  /* For diagnostics: when this bundle ran, and how its last init went. */
 
